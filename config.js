@@ -1,1 +1,1 @@
-window.VAULT_ORIGIN = "https://theory-higher-pens-sms.trycloudflare.com";
+window.VAULT_ORIGIN = "https://hewlett-offered-principles-dealer.trycloudflare.com";
