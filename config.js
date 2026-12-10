@@ -1,1 +1,1 @@
-window.VAULT_ORIGIN = "https://tests-bath-bass-variation.trycloudflare.com";
+window.VAULT_ORIGIN = "https://control-tulsa-motors-salad.trycloudflare.com";
