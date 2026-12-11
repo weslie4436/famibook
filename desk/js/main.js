@@ -1,6 +1,6 @@
-import * as api from "./api.js?v=2";
-import { createDesk } from "./desk.js?v=2";
-import { createReader } from "./reader.js?v=2";
+import * as api from "./api.js?v=3";
+import { createDesk } from "./desk.js?v=3";
+import { createReader } from "./reader.js?v=3";
 
 const G = window.FamiGate;
 const SKIN = "famibook.desk.skin";

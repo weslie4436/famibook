@@ -1,5 +1,5 @@
 /* 書桌：書可以亂丟在桌上，也可以排回書櫃。 */
-import * as api from "./api.js?v=2";
+import * as api from "./api.js?v=3";
 
 const STORE = "famibook.desk.v2";
 const FRICTION = 3.0;
@@ -171,7 +171,7 @@ export function createDesk(opts) {
       img.alt = "";
       img.decoding = "async";
       img.onload = () => el.classList.add("has-img");
-      img.src = url;
+      api.loadImage(img, url);
       el.appendChild(img);
     } else {
       demoPaint(el, index);
@@ -592,7 +592,7 @@ export function createDesk(opts) {
         const img = document.createElement("img");
         img.alt = "";
         img.loading = i < 12 ? "eager" : "lazy";
-        img.src = api.coverUrl(id, book.cr, 320);
+        api.loadImage(img, api.coverUrl(id, book.cr, 320));
         cell.appendChild(img);
       }
       addTag(cell, book.v != null ? String(book.v) : "", false);

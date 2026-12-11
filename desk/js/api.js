@@ -88,3 +88,14 @@ export function demoLibrary(n) {
   }
   return lib;
 }
+
+/** A busy home line sometimes drops a picture; ask again a few times before giving up. */
+export function loadImage(img, src) {
+  let tries = 0;
+  img.addEventListener("error", () => {
+    if (tries >= 4 || !img.isConnected) return;
+    tries += 1;
+    setTimeout(() => { img.src = src + "&try=" + tries; }, 600 * tries * tries);
+  });
+  img.src = src;
+}

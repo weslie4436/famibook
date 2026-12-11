@@ -1,5 +1,5 @@
 /* 閱讀器：頁面跟著手指走；直放單頁、橫放雙頁；雙指放大。 */
-import * as api from "./api.js?v=2";
+import * as api from "./api.js?v=3";
 
 const PREFS = "famibook.reader.v2";
 const THEMES = [
@@ -157,12 +157,13 @@ export function createReader(opts) {
     slider.dir = book.rtl ? "rtl" : "ltr";
   }
 
-  function imgFor(pageIndex) {
+  function imgFor(pageIndex, urgent) {
     const img = document.createElement("img");
+    img.fetchPriority = urgent ? "high" : "low";
     img.alt = "";
     img.draggable = false;
     img.decoding = "async";
-    img.src = api.DEMO ? "" : api.pageUrl(book.id, pageIndex, book.pages[pageIndex][4]);
+    if (!api.DEMO) api.loadImage(img, api.pageUrl(book.id, pageIndex, book.pages[pageIndex][4]));
     return img;
   }
 
@@ -194,7 +195,7 @@ export function createReader(opts) {
       box.className = "rd-leaf";
       box.style.width = Math.round(p.w * k) + "px";
       box.style.height = Math.round(p.h * k) + "px";
-      const img = imgFor(p.page);
+      const img = imgFor(p.page, Number(pane.dataset.index) === si);
       img.style.width = Math.round(p.full * k) + "px";
       img.style.height = Math.round(p.h * k) + "px";
       img.style.left = -Math.round(p.x0 * k) + "px";
@@ -259,6 +260,7 @@ export function createReader(opts) {
   }
 
   function firstPaintDone() {
+    if (book) preload();
     root.classList.remove("opening");
     if (dropLift) { dropLift(); dropLift = null; }
   }
@@ -269,8 +271,8 @@ export function createReader(opts) {
     const last = screens[si] ? screens[si].leaves[screens[si].leaves.length - 1] : leaf;
     count.textContent = (last > leaf ? (leaf + 1) + "-" + (last + 1) : String(leaf + 1)) + " / " + leaves.length;
     paintMark();
+    panes[1].querySelectorAll("img").forEach((im) => { im.fetchPriority = "high"; });
     watchLoading();
-    preload();
     scheduleSave();
   }
 
