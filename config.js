@@ -1,1 +1,1 @@
-window.VAULT_ORIGIN = "https://competent-wright-sections-toolbox.trycloudflare.com";
+window.VAULT_ORIGIN = "https://patterns-voted-product-referenced.trycloudflare.com";
