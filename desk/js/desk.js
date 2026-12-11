@@ -1,0 +1,714 @@
+/* 書桌：書可以亂丟在桌上，也可以排回書櫃。 */
+import * as api from "./api.js?v=2";
+
+const STORE = "famibook.desk.v2";
+const FRICTION = 3.0;
+const SPIN_FRICTION = 3.5;
+const HELD_SPIN_FRICTION = 7;
+const BOUNCE = 0.4;
+const TAP_MOVE = 8;
+const TAP_MS = 400;
+const HUES = [8, 28, 46, 96, 150, 190, 214, 262, 300, 336];
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const rand = (a, b) => a + Math.random() * (b - a);
+
+export function percent(book) {
+  if (!book || !book.p) return "";
+  if (book.p[1]) return "已閱讀";
+  const total = Number(book.n || 0);
+  if (!total) return "";
+  return clamp(Math.round(((book.p[0] + 1) / total) * 100), 1, 100) + "%";
+}
+
+export function createDesk(opts) {
+  const desk = document.getElementById("desk");
+  const table = document.getElementById("table");
+  const modeBtn = document.getElementById("modeBtn");
+  const tossBtn = document.getElementById("tossBtn");
+  const findInput = document.getElementById("findInput");
+  const fan = document.getElementById("fan");
+  const fanGrid = document.getElementById("fanGrid");
+  const fanTitle = document.getElementById("fanTitle");
+
+  let lib = null;
+  let W = 0, Hv = 0, H = 0, bw = 100, bh = 142;
+  let cam = 0, camV = 0;
+  let mode = "mess";
+  let zTop = 1;
+  let bodies = [];
+  let planks = [];
+  let running = false;
+  let lastT = 0;
+  let saveTimer = 0;
+  let pushTimer = 0;
+  let finding = "";
+  let fanFor = null;
+
+  const ptr = { id: null, body: null, pan: false, x: 0, y: 0, vx: 0, vy: 0, t: 0, sx: 0, sy: 0, st: 0, moved: false, gx: 0, gy: 0 };
+
+  /* ---------- 版面記憶 ---------- */
+
+  function loadLocal() {
+    try {
+      const j = JSON.parse(localStorage.getItem(STORE) || "{}") || {};
+      return { at: Number(j.at || 0), mode: j.mode === "tidy" ? "tidy" : "mess", pos: j.pos || {} };
+    } catch (e) {
+      return { at: 0, mode: "mess", pos: {} };
+    }
+  }
+
+  function snapshot() {
+    const pos = {};
+    for (const b of bodies) {
+      pos[b.id] = [Math.round((b.mx / W) * 10000) / 10000, Math.round((b.my / bw) * 1000) / 1000, Math.round(b.mr * 1000) / 1000, b.z];
+    }
+    return { mode: mode, pos: pos };
+  }
+
+  function saveSoon() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const snap = snapshot();
+      try { localStorage.setItem(STORE, JSON.stringify(Object.assign({ at: Date.now() / 1000 }, snap))); } catch (e) {}
+      if (api.DEMO) return;
+      clearTimeout(pushTimer);
+      pushTimer = setTimeout(() => { api.post("/v2/desk", { desk: snap }).catch(() => {}); }, 2000);
+    }, 400);
+  }
+
+  /* ---------- 尺寸 ---------- */
+
+  function measure() {
+    W = window.innerWidth;
+    Hv = window.innerHeight;
+    bw = clamp(W * 0.25, 78, 132);
+    bh = bw * 1.42;
+  }
+
+  function tidyGrid() {
+    const cols = Math.max(3, Math.floor((W - 24) / (bw + 22)));
+    return { cols: cols, gapX: (W - cols * bw) / (cols + 1), rowH: bh + 44, top: 74 };
+  }
+
+  function messHeight() {
+    return Math.max(Hv, Math.ceil((bodies.length * bw * bh) / (0.7 * W)) + 160);
+  }
+
+  function setTableHeight(h) {
+    H = Math.max(Hv, h);
+    table.style.height = H + "px";
+    cam = clamp(cam, 0, H - Hv);
+  }
+
+  const wallX = (x) => clamp(x, bw * 0.4, W - bw * 0.4);
+  const wallY = (y) => clamp(y, bh * 0.45 + 50, H - bh * 0.45 - 70);
+
+  /* ---------- 書 ---------- */
+
+  function itemOf(id) {
+    const series = lib.series[id];
+    if (series) return { id: id, series: true, title: series.t, vols: series.vols };
+    return { id: id, series: false, title: lib.books[id].t, vols: null };
+  }
+
+  function tagsFor(item) {
+    if (!item.series) {
+      const book = lib.books[item.id];
+      return [book.v != null ? String(book.v) : "", percent(book)];
+    }
+    const vols = item.vols.map((id) => lib.books[id]);
+    const nums = vols.map((b) => b.v).filter((v) => v != null);
+    let left = "";
+    if (nums.length) {
+      const lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
+      left = lo === hi ? String(lo) : lo + "-" + hi;
+    } else if (vols.length > 1) {
+      left = "1-" + vols.length;
+    }
+    const done = vols.filter((b) => b.p && b.p[1]).length;
+    const touched = vols.some((b) => b.p);
+    return [left, touched ? done + "/" + vols.length : ""];
+  }
+
+  function coverFor(item) {
+    if (api.DEMO) return "";
+    const first = item.series ? lib.books[item.vols[0]] : lib.books[item.id];
+    return api.coverUrl(item.id, first ? first.cr : 0);
+  }
+
+  function addTag(el, text, right) {
+    if (!text) return;
+    const t = document.createElement("span");
+    t.className = "bk-tag" + (right ? " right" : "");
+    t.textContent = text;
+    el.appendChild(t);
+  }
+
+  function paintTags(b) {
+    b.el.querySelectorAll(".bk-tag").forEach((n) => n.remove());
+    const [left, right] = tagsFor(b.item);
+    addTag(b.el, left, false);
+    addTag(b.el, right, true);
+  }
+
+  function demoPaint(el, index) {
+    const hue = HUES[index % HUES.length];
+    el.style.background = "linear-gradient(160deg, hsl(" + hue + " 62% 52%), hsl(" + ((hue + 30) % 360) + " 58% 34%))";
+  }
+
+  function makeBody(id, index) {
+    const item = itemOf(id);
+    const el = document.createElement("div");
+    el.className = "bk" + (item.series ? " stack" : "");
+    const name = document.createElement("span");
+    name.className = "bk-name";
+    name.textContent = item.title || "";
+    el.appendChild(name);
+    const url = coverFor(item);
+    if (url) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.decoding = "async";
+      img.onload = () => el.classList.add("has-img");
+      img.src = url;
+      el.appendChild(img);
+    } else {
+      demoPaint(el, index);
+    }
+    el.style.width = bw + "px";
+    el.style.height = bh + "px";
+    const b = {
+      id: String(id), item: item, el: el, order: index,
+      x: 0, y: 0, r: 0, vx: 0, vy: 0, vr: 0, z: 1,
+      mx: 0, my: 0, mr: 0, tx: null, ty: null, tr: 0, settle: false,
+      held: false, found: false, nudgeT: 0, dirty: true,
+    };
+    el.__body = b;
+    paintTags(b);
+    table.appendChild(el);
+    return b;
+  }
+
+  function paint(b) {
+    b.el.style.transform = "translate3d(" + (b.x - bw / 2).toFixed(1) + "px," + (b.y - bh / 2).toFixed(1) + "px,0) rotate(" + b.r.toFixed(4) + "rad) scale(" + (b.held ? 1.07 : 1) + ")";
+    b.el.style.zIndex = String(b.z);
+    b.dirty = false;
+  }
+
+  function place(saved) {
+    H = messHeight();
+    const fresh = [];
+    for (const b of bodies) {
+      const p = saved.pos[b.id];
+      if (p && p.length >= 3) {
+        b.mx = p[0] * W; b.my = p[1] * bw; b.mr = p[2]; b.z = p[3] || 1;
+        H = Math.max(H, b.my + bh);
+      } else {
+        fresh.push(b);
+      }
+      zTop = Math.max(zTop, b.z + 1);
+    }
+    setTableHeight(H);
+    scatterFresh(fresh, fresh.length === bodies.length);
+    for (const b of bodies) {
+      b.mx = wallX(b.mx); b.my = wallY(b.my);
+      b.x = b.mx; b.y = b.my; b.r = b.mr; b.dirty = true;
+    }
+  }
+
+  function scatterFresh(fresh, everywhere) {
+    const lo = bh * 0.6 + 56, span = H - bh * 0.6 - 80 - lo;
+    const slots = fresh.map((_, i) => i).sort(() => Math.random() - 0.5);
+    fresh.forEach((b, i) => {
+      b.mx = rand(bw * 0.55, W - bw * 0.55);
+      b.my = everywhere ? lo + ((slots[i] + Math.random()) / fresh.length) * span : cam + rand(lo, Math.max(lo + 1, Hv - bh * 0.6 - 80));
+      b.mr = (Math.random() + Math.random() + Math.random() - 1.5) * 0.5;
+      b.z = everywhere ? Math.floor(rand(1, bodies.length + 1)) : zTop++;
+      zTop = Math.max(zTop, b.z + 1);
+    });
+  }
+
+  /* ---------- 兩種擺法 ---------- */
+
+  function clearPlanks() {
+    for (const p of planks) p.remove();
+    planks = [];
+  }
+
+  function layoutTidy() {
+    const g = tidyGrid();
+    const list = bodies.slice().sort((a, b) => a.order - b.order);
+    const rows = Math.ceil(list.length / g.cols);
+    setTableHeight(g.top + rows * g.rowH + 110);
+    list.forEach((b, i) => {
+      b.tx = g.gapX + (i % g.cols) * (bw + g.gapX) + bw / 2;
+      b.ty = g.top + Math.floor(i / g.cols) * g.rowH + bh / 2;
+      b.tr = 0; b.settle = false;
+      b.vx = b.vy = b.vr = 0;
+    });
+    clearPlanks();
+    for (let r = 0; r < rows; r++) {
+      const p = document.createElement("div");
+      p.className = "plank";
+      p.style.top = (g.top + r * g.rowH + bh + 3) + "px";
+      table.insertBefore(p, table.firstChild);
+      planks.push(p);
+    }
+  }
+
+  function rememberMess() {
+    for (const b of bodies) {
+      if (b.tx == null) { b.mx = b.x; b.my = b.y; b.mr = b.r; }
+    }
+  }
+
+  function setMode(next, quiet) {
+    if (mode === "mess") rememberMess();
+    mode = next;
+    document.body.classList.toggle("tidy", mode === "tidy");
+    modeBtn.textContent = mode === "tidy" ? "攤在桌上" : "排上書櫃";
+    tossBtn.hidden = mode === "tidy";
+    if (mode === "tidy") {
+      layoutTidy();
+    } else {
+      clearPlanks();
+      let need = messHeight();
+      for (const b of bodies) need = Math.max(need, b.my + bh);
+      setTableHeight(need);
+      for (const b of bodies) { b.tx = wallX(b.mx); b.ty = wallY(b.my); b.tr = b.mr; b.settle = true; b.found = false; }
+    }
+    if (quiet) {
+      for (const b of bodies) {
+        if (b.tx == null) continue;
+        b.x = b.tx; b.y = b.ty; b.r = b.tr; b.dirty = true;
+        if (b.settle) { b.tx = b.ty = null; b.settle = false; }
+      }
+    }
+    if (finding) applyFind();
+    saveSoon();
+    wake();
+  }
+
+  function toss() {
+    if (mode !== "mess") return;
+    for (const b of bodies) {
+      if (b.tx != null) continue;
+      const a = rand(0, Math.PI * 2), sp = rand(700, 1900);
+      b.vx = Math.cos(a) * sp; b.vy = Math.sin(a) * sp; b.vr = rand(-7, 7);
+    }
+    wake();
+  }
+
+  /* ---------- 找書 ---------- */
+
+  function matches(b, q) {
+    if (String(b.item.title || "").toLowerCase().indexOf(q) >= 0) return true;
+    return false;
+  }
+
+  function applyFind() {
+    const q = finding;
+    document.body.classList.toggle("finding", !!q);
+    const hits = [];
+    for (const b of bodies) {
+      const hit = !!q && matches(b, q);
+      b.el.classList.toggle("hit", hit);
+      if (hit) hits.push(b);
+    }
+    if (mode === "tidy") {
+      if (hits.length) { cam = clamp(hits[0].ty - Hv * 0.35, 0, H - Hv); camV = 0; }
+      wake();
+      return;
+    }
+    const show = hits.slice(0, 9);
+    const cols = Math.min(3, show.length) || 1;
+    for (const b of bodies) {
+      const i = show.indexOf(b);
+      if (i >= 0) {
+        if (b.tx == null) { b.mx = b.x; b.my = b.y; b.mr = b.r; }
+        b.tx = (W * ((i % cols) + 1)) / (cols + 1);
+        b.ty = cam + 76 + bh / 2 + Math.floor(i / cols) * (bh + 22);
+        b.tr = (((i * 37) % 11) - 5) * 0.018;
+        b.settle = false;
+        b.vx = b.vy = b.vr = 0;
+        b.z = zTop++;
+        b.found = true;
+      } else if (b.found) {
+        b.found = false;
+        b.tx = b.mx; b.ty = b.my; b.tr = b.mr; b.settle = true;
+      }
+    }
+    wake();
+  }
+
+  /* ---------- 物理 ---------- */
+
+  function wake() {
+    if (running) return;
+    running = true;
+    lastT = performance.now();
+    requestAnimationFrame(frame);
+  }
+
+  function nudgeFrom(m, speed) {
+    const reach = bw * 0.62;
+    const now = performance.now();
+    for (const o of bodies) {
+      if (o === m || o.held || o.tx != null) continue;
+      const dx = o.x - m.x, dy = o.y - m.y;
+      if (Math.abs(dx) > reach || Math.abs(dy) > reach) continue;
+      const d = Math.hypot(dx, dy);
+      if (d > reach || now - o.nudgeT < 220) continue;
+      o.nudgeT = now;
+      const nx = d > 0.5 ? dx / d : rand(-1, 1), ny = d > 0.5 ? dy / d : rand(-1, 1);
+      o.vx += nx * speed * 0.3 + m.vx * 0.28;
+      o.vy += ny * speed * 0.3 + m.vy * 0.28;
+      o.vr += rand(-2.2, 2.2);
+      m.vx *= 0.72;
+      m.vy *= 0.72;
+    }
+  }
+
+  function holdAt(b, px, py) {
+    const c = Math.cos(b.r), s = Math.sin(b.r);
+    b.x = px - (ptr.gx * c - ptr.gy * s);
+    b.y = py + cam - (ptr.gx * s + ptr.gy * c);
+    b.dirty = true;
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+    lastT = now;
+    let alive = false;
+
+    if (ptr.body && ptr.body.held) {
+      const b = ptr.body;
+      const edge = ptr.y < 80 ? -(80 - ptr.y) : ptr.y > Hv - 120 ? ptr.y - (Hv - 120) : 0;
+      if (edge) cam = clamp(cam + edge * 9 * dt, 0, H - Hv);
+      const c = Math.cos(b.r), s = Math.sin(b.r);
+      const gx = ptr.gx * c - ptr.gy * s, gy = ptr.gx * s + ptr.gy * c;
+      b.vr += ((gx * ptr.vy - gy * ptr.vx) / (bw * bw)) * 10 * dt;
+      b.vr = clamp(b.vr * Math.exp(-dt * HELD_SPIN_FRICTION), -8, 8);
+      b.r += b.vr * dt;
+      holdAt(b, ptr.x, ptr.y);
+      ptr.vx *= Math.exp(-dt * 12);
+      ptr.vy *= Math.exp(-dt * 12);
+      alive = true;
+    }
+
+    if (!ptr.pan && Math.abs(camV) > 4) {
+      cam += camV * dt;
+      camV *= Math.exp(-dt * 3.2);
+      if (cam < 0 || cam > H - Hv) { cam = clamp(cam, 0, H - Hv); camV = 0; }
+      alive = true;
+    }
+
+    const k = 1 - Math.exp(-dt * 9);
+    for (const b of bodies) {
+      if (b.held) { if (b.dirty) paint(b); continue; }
+      if (b.tx != null) {
+        const dx = b.tx - b.x, dy = b.ty - b.y, dr = b.tr - b.r;
+        if (Math.abs(dx) < 0.4 && Math.abs(dy) < 0.4 && Math.abs(dr) < 0.004) {
+          if (b.x !== b.tx || b.y !== b.ty || b.r !== b.tr) { b.x = b.tx; b.y = b.ty; b.r = b.tr; b.dirty = true; }
+          if (b.settle) { b.tx = b.ty = null; b.settle = false; }
+        } else {
+          b.x += dx * k; b.y += dy * k; b.r += dr * k;
+          b.dirty = true;
+          alive = true;
+        }
+      } else {
+        const sp = Math.hypot(b.vx, b.vy);
+        if (sp > 6 || Math.abs(b.vr) > 0.05) {
+          b.x += b.vx * dt; b.y += b.vy * dt; b.r += b.vr * dt;
+          const f = Math.exp(-dt * FRICTION);
+          b.vx *= f; b.vy *= f; b.vr *= Math.exp(-dt * SPIN_FRICTION);
+          const wx = wallX(b.x), wy = wallY(b.y);
+          if (wx !== b.x) { b.x = wx; b.vx = -b.vx * BOUNCE; b.vr *= 0.6; }
+          if (wy !== b.y) { b.y = wy; b.vy = -b.vy * BOUNCE; b.vr *= 0.6; }
+          if (sp > 90) nudgeFrom(b, sp);
+          b.dirty = true;
+          alive = true;
+        } else if (b.vx || b.vy || b.vr) {
+          b.vx = b.vy = b.vr = 0;
+          b.mx = b.x; b.my = b.y; b.mr = b.r;
+          saveSoon();
+        }
+      }
+      if (b.dirty) paint(b);
+    }
+
+    table.style.transform = "translate3d(0," + (-cam).toFixed(1) + "px,0)";
+
+    if (alive || ptr.id != null) requestAnimationFrame(frame);
+    else running = false;
+  }
+
+  /* ---------- 手指 ---------- */
+
+  desk.addEventListener("pointerdown", (e) => {
+    if (ptr.id != null || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (document.activeElement === findInput) findInput.blur();
+    ptr.id = e.pointerId;
+    ptr.x = ptr.sx = e.clientX;
+    ptr.y = ptr.sy = e.clientY;
+    ptr.t = ptr.st = performance.now();
+    ptr.vx = ptr.vy = 0;
+    ptr.moved = false;
+    ptr.pan = false;
+    camV = 0;
+    const el = e.target && e.target.closest ? e.target.closest(".bk") : null;
+    const b = el ? el.__body : null;
+    ptr.body = b || null;
+    if (b && mode === "mess" && b.tx == null) {
+      b.vx = b.vy = 0;
+      const dx = e.clientX - b.x, dy = e.clientY + cam - b.y;
+      const c = Math.cos(-b.r), s = Math.sin(-b.r);
+      ptr.gx = dx * c - dy * s;
+      ptr.gy = dx * s + dy * c;
+    }
+    try { desk.setPointerCapture(e.pointerId); } catch (err) {}
+    wake();
+  });
+
+  desk.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== ptr.id) return;
+    const now = performance.now();
+    const dt = Math.max(0.004, (now - ptr.t) / 1000);
+    const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
+    ptr.vx = ptr.vx * 0.55 + (dx / dt) * 0.45;
+    ptr.vy = ptr.vy * 0.55 + (dy / dt) * 0.45;
+    ptr.x = e.clientX; ptr.y = e.clientY; ptr.t = now;
+    if (!ptr.moved && Math.hypot(ptr.x - ptr.sx, ptr.y - ptr.sy) > TAP_MOVE) {
+      ptr.moved = true;
+      const b = ptr.body;
+      if (b && mode === "mess" && b.tx == null) {
+        b.held = true;
+        b.z = zTop++;
+        b.el.classList.add("held");
+      } else {
+        ptr.pan = true;
+      }
+    }
+    if (ptr.pan) cam = clamp(cam - dy, 0, H - Hv);
+  });
+
+  function endPointer(e, cancelled) {
+    if (e.pointerId !== ptr.id) return;
+    const b = ptr.body;
+    const quick = performance.now() - ptr.st < TAP_MS;
+    const stale = performance.now() - ptr.t > 90;
+    if (b && b.held) {
+      b.held = false;
+      b.el.classList.remove("held");
+      b.vx = stale ? 0 : clamp(ptr.vx, -3200, 3200);
+      b.vy = stale ? 0 : clamp(ptr.vy, -3200, 3200);
+      b.mx = b.x; b.my = b.y; b.mr = b.r;
+      b.dirty = true;
+      saveSoon();
+    } else if (ptr.pan) {
+      camV = stale ? 0 : clamp(-ptr.vy, -4200, 4200);
+    } else if (b && !ptr.moved && quick && !cancelled) {
+      pick(b);
+    }
+    ptr.id = null;
+    ptr.body = null;
+    ptr.pan = false;
+    wake();
+  }
+  desk.addEventListener("pointerup", (e) => endPointer(e, false));
+  desk.addEventListener("pointercancel", (e) => endPointer(e, true));
+  desk.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    cam = clamp(cam + e.deltaY, 0, H - Hv);
+    camV = 0;
+    wake();
+  }, { passive: false });
+
+  /* ---------- 拿起來 ---------- */
+
+  function pick(b) {
+    if (mode === "mess") { b.z = zTop++; b.dirty = true; saveSoon(); }
+    if (b.item.series) openFan(b);
+    else opts.onOpen(b.id, b.el);
+  }
+
+  /** The cover rises from where it lay to fill the screen; returns a function that lets it go. */
+  function lift(fromEl) {
+    const box = fromEl.getBoundingClientRect();
+    const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+    const img = fromEl.querySelector("img");
+    const n = document.createElement(img ? "img" : "div");
+    n.className = "lift";
+    if (img) n.src = img.currentSrc || img.src;
+    else n.style.background = fromEl.style.background || "#e9e4d8";
+    n.style.width = bw + "px";
+    n.style.height = bh + "px";
+    n.style.left = (cx - bw / 2) + "px";
+    n.style.top = (cy - bh / 2) + "px";
+    document.body.appendChild(n);
+    const scale = Math.min((window.innerHeight * 0.82) / bh, (window.innerWidth * 0.86) / bw);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      n.style.transform = "translate(" + (window.innerWidth / 2 - cx) + "px," + (window.innerHeight / 2 - cy) + "px) scale(" + scale.toFixed(3) + ")";
+    }));
+    let gone = false;
+    return function drop() {
+      if (gone) return;
+      gone = true;
+      n.style.opacity = "0";
+      setTimeout(() => n.remove(), 450);
+    };
+  }
+
+  /* ---------- 一疊攤開 ---------- */
+
+  function nextUp(vols) {
+    const reading = vols.find((id) => lib.books[id].p && !lib.books[id].p[1]);
+    if (reading) return reading;
+    let last = -1;
+    vols.forEach((id, i) => { if (lib.books[id].p && lib.books[id].p[1]) last = i; });
+    if (last >= 0 && last + 1 < vols.length) return vols[last + 1];
+    return "";
+  }
+
+  function openFan(b) {
+    fanFor = b;
+    const box = b.el.getBoundingClientRect();
+    const ox = box.left + box.width / 2, oy = box.top + box.height / 2;
+    fanTitle.textContent = b.item.title || "";
+    fanGrid.textContent = "";
+    fan.hidden = false;
+    fan.classList.remove("open");
+    const upNext = nextUp(b.item.vols);
+    let upCell = null;
+    b.item.vols.forEach((id, i) => {
+      const book = lib.books[id];
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className = "fan-bk" + (id === upNext ? " up-next" : "");
+      if (api.DEMO) {
+        demoPaint(cell, i);
+      } else {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.loading = i < 12 ? "eager" : "lazy";
+        img.src = api.coverUrl(id, book.cr, 320);
+        cell.appendChild(img);
+      }
+      addTag(cell, book.v != null ? String(book.v) : "", false);
+      addTag(cell, percent(book), true);
+      if (id === upNext) {
+        upCell = cell;
+        const flag = document.createElement("span");
+        flag.className = "fan-flag";
+        flag.textContent = "接著看";
+        cell.appendChild(flag);
+      }
+      cell.style.setProperty("--fd", Math.min(i * 16, 420) + "ms");
+      cell.style.setProperty("--rest", ((((i * 53) % 7) - 3) * 0.45) + "deg");
+      cell.addEventListener("click", () => opts.onOpen(id, cell));
+      fanGrid.appendChild(cell);
+    });
+    fanGrid.scrollTop = 0;
+    if (upCell) upCell.scrollIntoView({ block: "center" });
+    for (const cell of fanGrid.children) {
+      const r = cell.getBoundingClientRect();
+      cell.style.setProperty("--fx", (ox - (r.left + r.width / 2)).toFixed(1) + "px");
+      cell.style.setProperty("--fy", (oy - (r.top + r.height / 2)).toFixed(1) + "px");
+      cell.style.setProperty("--fr", rand(-25, 25).toFixed(1) + "deg");
+    }
+    void fanGrid.offsetWidth;
+    requestAnimationFrame(() => fan.classList.add("open"));
+  }
+
+  function closeFan() {
+    fanFor = null;
+    fan.classList.remove("open");
+    setTimeout(() => {
+      if (!fan.classList.contains("open")) { fan.hidden = true; fanGrid.textContent = ""; }
+    }, 260);
+  }
+
+  document.getElementById("fanBack").addEventListener("click", closeFan);
+  document.getElementById("fanDim").addEventListener("click", closeFan);
+  fanGrid.addEventListener("click", (e) => { if (e.target === fanGrid) closeFan(); });
+
+  /* ---------- 按鈕 ---------- */
+
+  modeBtn.addEventListener("click", () => setMode(mode === "tidy" ? "mess" : "tidy"));
+  tossBtn.addEventListener("click", toss);
+  let findTimer = 0;
+  findInput.addEventListener("input", () => {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => {
+      finding = findInput.value.trim().toLowerCase();
+      applyFind();
+    }, 140);
+  });
+  findInput.addEventListener("keydown", (e) => { if (e.key === "Enter") findInput.blur(); });
+
+  let resizeTimer = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!bodies.length) return;
+      const oldW = W, oldBw = bw;
+      if (mode === "mess") rememberMess();
+      measure();
+      if (Math.abs(oldW - W) < 2) { setTableHeight(H); wake(); return; }
+      for (const b of bodies) {
+        b.mx = (b.mx / oldW) * W; b.my = (b.my / oldBw) * bw;
+        b.el.style.width = bw + "px"; b.el.style.height = bh + "px";
+      }
+      setMode(mode, true);
+    }, 150);
+  });
+
+  /* ---------- 對外 ---------- */
+
+  function load(library) {
+    lib = library;
+    measure();
+    const local = loadLocal();
+    const remote = lib.desk && lib.desk.pos ? { at: Number(lib.desk_at || 0), mode: lib.desk.mode === "tidy" ? "tidy" : "mess", pos: lib.desk.pos } : null;
+    const saved = remote && remote.at >= local.at ? remote : local;
+    bodies = lib.top.map(makeBody);
+    place(saved);
+    mode = "mess";
+    setMode(saved.mode, true);
+    wake();
+  }
+
+  /** New numbers after reading; books that arrived since last time drop onto the part of the desk in view. */
+  function refresh(library) {
+    lib = library;
+    const have = new Map(bodies.map((b) => [b.id, b]));
+    const fresh = [];
+    lib.top.forEach((id, index) => {
+      const b = have.get(String(id));
+      if (b) {
+        b.item = itemOf(id);
+        b.order = index;
+        paintTags(b);
+        have.delete(String(id));
+      } else {
+        const nb = makeBody(id, index);
+        bodies.push(nb);
+        fresh.push(nb);
+      }
+    });
+    for (const gone of have.values()) {
+      gone.el.remove();
+      bodies.splice(bodies.indexOf(gone), 1);
+    }
+    if (fresh.length) {
+      scatterFresh(fresh, false);
+      for (const b of fresh) { b.mx = wallX(b.mx); b.my = wallY(b.my); b.x = b.mx; b.y = b.my - 60; b.r = b.mr; b.tx = b.mx; b.ty = b.my; b.tr = b.mr; b.settle = true; }
+    }
+    if (mode === "tidy") layoutTidy();
+    if (fanFor && bodies.indexOf(fanFor) >= 0 && !fan.hidden) openFan(fanFor);
+    wake();
+  }
+
+  return { load: load, refresh: refresh, lift: lift, closeFan: closeFan, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
+}

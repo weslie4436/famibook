@@ -43,6 +43,8 @@ html, body.desk-page {
   background: #e9e4d8;
   box-shadow: 0 1px 1px rgba(0, 0, 0, 0.35), 0 5px 9px rgba(30, 14, 0, 0.32);
   transform-origin: 50% 50%;
+  will-change: transform;
+  backface-visibility: hidden;
   cursor: grab;
   transition: box-shadow 0.18s, opacity 0.25s, filter 0.25s;
 }
@@ -310,23 +312,6 @@ html, body.desk-page {
   border-radius: inherit;
 }
 
-#readerLayer {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  background: #f2f2f7;
-}
-#readerLayer[hidden] {
-  display: none;
-}
-#readerFrame {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-
 .lift {
   position: fixed;
   z-index: 70;
@@ -336,3 +321,126 @@ html, body.desk-page {
   transition: transform 0.38s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.3s 0.3s;
   pointer-events: none;
 }
+
+/* ---- 桌面材質 ---- */
+body[data-skin="walnut"] #desk {
+  background:
+    repeating-linear-gradient(92deg, rgba(0, 0, 0, 0.1) 0 2px, transparent 2px 9px),
+    repeating-linear-gradient(88deg, rgba(255, 220, 180, 0.04) 0 3px, transparent 3px 17px),
+    linear-gradient(180deg, #6b4930 0%, #573a25 55%, #46301f 100%);
+}
+body[data-skin="felt"] #desk {
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1.4px) 0 0 / 5px 5px,
+    linear-gradient(180deg, #357a5a 0%, #2c6549 60%, #24543d 100%);
+}
+body[data-skin="slate"] #desk {
+  background:
+    repeating-linear-gradient(120deg, rgba(255, 255, 255, 0.025) 0 6px, transparent 6px 23px),
+    linear-gradient(180deg, #565c66 0%, #454a53 60%, #3a3e46 100%);
+}
+body[data-skin="paper"] #desk {
+  background:
+    repeating-linear-gradient(0deg, rgba(120, 100, 70, 0.035) 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, #f5f1e8 0%, #ebe5d8 100%);
+}
+body[data-skin="paper"] .desk-wait { color: #6b6253; }
+body[data-skin="paper"] .plank { background: linear-gradient(180deg, #cfc6b3 0%, #b9ae98 100%); }
+body[data-skin="walnut"] .plank { background: linear-gradient(180deg, #3a2618 0%, #2a1b10 100%); }
+body[data-skin="felt"] .plank { background: linear-gradient(180deg, #6e4926 0%, #55371b 100%); }
+body[data-skin="slate"] .plank { background: linear-gradient(180deg, #24272d 0%, #17191d 100%); }
+
+/* ---- 頭像與選單 ---- */
+.desk-face {
+  position: fixed;
+  right: calc(14px + env(safe-area-inset-right));
+  top: calc(12px + env(safe-area-inset-top));
+  z-index: 40;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 3px 10px rgba(30, 14, 0, 0.35);
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.desk-face[hidden] { display: none; }
+.desk-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sheet-label {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #8e8e93;
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+.swatch {
+  position: relative;
+  min-width: 54px;
+  height: 54px;
+  padding: 30px 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(var(--c), var(--c)) top / 100% 28px no-repeat, #fff;
+  color: #1c1c1e;
+  font: 600 12px/1 -apple-system, "PingFang TC", sans-serif;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.swatch.is-on {
+  border-color: var(--rose);
+  box-shadow: 0 0 0 2px var(--rose);
+}
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.chip {
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: #fff;
+  color: #1c1c1e;
+  font: 600 14px/1 -apple-system, "PingFang TC", sans-serif;
+  cursor: pointer;
+}
+.batch-tag-sheet .sheet-wide { width: 100%; margin-top: 4px; }
+
+/* ---- 一疊攤開：接著看 ---- */
+.fan-bk.up-next { box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--rose), 0 8px 16px rgba(0, 0, 0, 0.45); }
+.fan-flag {
+  position: absolute;
+  left: 50%;
+  top: -11px;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: var(--rose);
+  color: #fff;
+  font: 700 11px/1.3 -apple-system, "PingFang TC", sans-serif;
+  white-space: nowrap;
+  z-index: 3;
+}
+#fanGrid { padding-top: 18px; }
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(86px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 300000;
+  padding: 9px 16px;
+  border-radius: 18px;
+  background: rgba(28, 28, 30, 0.86);
+  color: #fff;
+  font: 600 14px/1.2 -apple-system, "PingFang TC", sans-serif;
+  pointer-events: none;
+}
+#toast[hidden] { display: none; }
