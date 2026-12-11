@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="FamiBook"/>
+<meta name="theme-color" content="#b98a5a"/>
+<link rel="apple-touch-icon" href="../icons/b-180.png?v=5"/>
+<link rel="icon" type="image/png" href="../icons/b-180.png?v=5"/>
+<title>FamiBook 書桌（試作）</title>
+<link rel="stylesheet" href="../app.css?v=47"/>
+<link rel="stylesheet" href="./desk.css?v=1"/>
+<script src="../config.js?v=1796903915"></script>
+</head>
+<body class="desk-page">
+<div id="desk">
+  <div id="table"></div>
+</div>
+
+<div id="deskWait" class="desk-wait">
+  <div class="thinking-five" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+  <p id="deskWaitText">正在把書搬上桌</p>
+</div>
+
+<button type="button" class="ins-icon nav-back desk-back" id="deskBack" aria-label="返回書櫃" title="返回書櫃">
+  <span class="ins-ring"></span>
+  <span class="ins-face">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5M8.5 12H20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </span>
+</button>
+
+<div class="desk-bar" id="deskBar" hidden>
+  <button type="button" class="desk-pill" id="modeBtn">排上書櫃</button>
+  <div class="desk-find apple-row">
+    <input id="findInput" type="search" placeholder="找書" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"/>
+  </div>
+  <button type="button" class="desk-pill" id="tossBtn">重灑</button>
+</div>
+
+<div id="fan" hidden>
+  <div id="fanDim"></div>
+  <button type="button" class="ins-icon nav-back desk-back" id="fanBack" aria-label="返回" title="返回">
+    <span class="ins-ring"></span>
+    <span class="ins-face">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5M8.5 12H20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </span>
+  </button>
+  <p id="fanTitle"></p>
+  <div id="fanGrid"></div>
+</div>
+
+<div id="readerLayer" hidden>
+  <iframe id="readerFrame" title="閱讀器" src="about:blank"></iframe>
+</div>
+
+<script src="../gate.js?v=4"></script>
+<script src="./desk.js?v=1"></script>
+</body>
+</html>
