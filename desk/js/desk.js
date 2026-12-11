@@ -1,5 +1,5 @@
 /* 書桌：書可以亂丟在桌上，也可以排回書櫃。 */
-import * as api from "./api.js?v=3";
+import * as api from "./api.js?v=4";
 
 const STORE = "famibook.desk.v2";
 const FRICTION = 3.0;
@@ -460,6 +460,7 @@ export function createDesk(opts) {
     const el = e.target && e.target.closest ? e.target.closest(".bk") : null;
     const b = el ? el.__body : null;
     ptr.body = b || null;
+    if (b && !b.item.series && opts.onPress) opts.onPress(b.id);
     if (b && mode === "mess" && b.tx == null) {
       b.vx = b.vy = 0;
       const dx = e.clientX - b.x, dy = e.clientY + cam - b.y;
@@ -547,7 +548,7 @@ export function createDesk(opts) {
     n.style.left = (cx - bw / 2) + "px";
     n.style.top = (cy - bh / 2) + "px";
     document.body.appendChild(n);
-    const scale = Math.min((window.innerHeight * 0.82) / bh, (window.innerWidth * 0.86) / bw);
+    const scale = Math.min((window.innerHeight * 0.7) / bh, (window.innerWidth * 0.86) / bw);
     requestAnimationFrame(() => requestAnimationFrame(() => {
       n.style.transform = "translate(" + (window.innerWidth / 2 - cx) + "px," + (window.innerHeight / 2 - cy) + "px) scale(" + scale.toFixed(3) + ")";
     }));
@@ -606,9 +607,11 @@ export function createDesk(opts) {
       }
       cell.style.setProperty("--fd", Math.min(i * 16, 420) + "ms");
       cell.style.setProperty("--rest", ((((i * 53) % 7) - 3) * 0.45) + "deg");
+      cell.addEventListener("pointerdown", () => { if (opts.onPress) opts.onPress(id); });
       cell.addEventListener("click", () => opts.onOpen(id, cell));
       fanGrid.appendChild(cell);
     });
+    if (upNext && opts.onPress) opts.onPress(upNext);
     fanGrid.scrollTop = 0;
     if (upCell) upCell.scrollIntoView({ block: "center" });
     for (const cell of fanGrid.children) {

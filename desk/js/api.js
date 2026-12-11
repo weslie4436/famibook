@@ -99,3 +99,28 @@ export function loadImage(img, src) {
   });
   img.src = src;
 }
+
+const bookAsk = new Map();
+
+/** Ask for a book's page list. Asking again within a minute reuses the answer already on its way. */
+export function book(id) {
+  const had = bookAsk.get(id);
+  if (had && Date.now() - had.at < 60000) return had.promise;
+  const promise = get("/v2/book", { id: id }, 90000);
+  bookAsk.set(id, { at: Date.now(), promise: promise });
+  promise.catch(() => { bookAsk.delete(id); });
+  return promise;
+}
+
+/** Finger is down on a book: fetch its page list and the page it will open on before the tap even ends. */
+export function prefetchBook(id, makeFirstUrls) {
+  if (DEMO || !id) return;
+  const fresh = !bookAsk.has(id) || Date.now() - bookAsk.get(id).at >= 60000;
+  const promise = book(id);
+  if (!fresh) return;
+  promise.then((m) => {
+    for (const src of makeFirstUrls(m)) { const im = new Image(); im.fetchPriority = "high"; im.src = src; }
+  }).catch(() => {});
+}
+
+export function forgetBook(id) { bookAsk.delete(id); }

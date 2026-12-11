@@ -314,7 +314,7 @@ html, body.desk-page {
 
 .lift {
   position: fixed;
-  z-index: 70;
+  z-index: 90;
   border-radius: 4px;
   object-fit: cover;
   box-shadow: 0 30px 60px rgba(0, 0, 0, 0.5);

@@ -1,5 +1,5 @@
 /* 閱讀器：頁面跟著手指走；直放單頁、橫放雙頁；雙指放大。 */
-import * as api from "./api.js?v=3";
+import * as api from "./api.js?v=4";
 
 const PREFS = "famibook.reader.v2";
 const THEMES = [
@@ -51,6 +51,19 @@ export function buildScreens(leaves, double) {
     i += 1;
   }
   return screens;
+}
+
+/** The page files a book opens on, so they can be fetched before the reader is even on screen. */
+export function firstPageUrls(m) {
+  if (!m || !m.pages || !m.pages.length) return [];
+  const leaf = m.progress && !m.progress.finished ? m.progress.leaf : 0;
+  let seen = 0, at = 0;
+  for (let i = 0; i < m.pages.length; i++) {
+    const n = m.pages[i][2] === "spread" ? 2 : 1;
+    if (seen + n > leaf) { at = i; break; }
+    seen += n;
+  }
+  return [at, at + 1].filter((i) => i < m.pages.length).map((i) => api.pageUrl(m.id, i, m.pages[i][4]));
 }
 
 export function createReader(opts) {
@@ -653,7 +666,7 @@ export function createReader(opts) {
     root.classList.add("opening");
     let manifest;
     try {
-      manifest = api.DEMO ? demoBook(id) : await api.get("/v2/book", { id: id }, 90000);
+      manifest = api.DEMO ? demoBook(id) : await api.book(id);
     } catch (err) {
       if (seq !== loadSeq) return;
       opts.toast("這本書現在打不開");
@@ -684,7 +697,7 @@ export function createReader(opts) {
     root.hidden = false;
     try { history.pushState({ famiReader: id }, ""); } catch (e) {}
     load(id);
-    setTimeout(() => { if (dropLift) { dropLift(); dropLift = null; } }, 6000);
+    setTimeout(() => { if (dropLift) { dropLift(); dropLift = null; } }, 95000);
   }
 
   function doClose() {
@@ -701,6 +714,7 @@ export function createReader(opts) {
     peek.hidden = true;
     panes.forEach((p) => { p.textContent = ""; });
     if (dropLift) { dropLift(); dropLift = null; }
+    api.forgetBook(id);
     opts.onClose(id);
   }
 

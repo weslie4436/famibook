@@ -1,6 +1,6 @@
-import * as api from "./api.js?v=3";
-import { createDesk } from "./desk.js?v=3";
-import { createReader } from "./reader.js?v=3";
+import * as api from "./api.js?v=4";
+import { createDesk } from "./desk.js?v=4";
+import { createReader, firstPageUrls } from "./reader.js?v=4";
 
 const G = window.FamiGate;
 const SKIN = "famibook.desk.skin";
@@ -38,6 +38,7 @@ function applySkin(id) {
 
 let reader = null;
 const desk = createDesk({
+  onPress(bookId) { api.prefetchBook(bookId, firstPageUrls); },
   onOpen(bookId, fromEl) {
     const drop = desk.lift(fromEl);
     reader.show(bookId, drop);
