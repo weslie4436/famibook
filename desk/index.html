@@ -14,7 +14,10 @@
 <link rel="stylesheet" href="../app.css?v=47"/>
 <link rel="stylesheet" href="./desk.css?v=4"/>
 <link rel="stylesheet" href="./reader.css?v=3"/>
-<script src="../config.js?v=1796903915"></script>
+<script>
+window.DESK_OLD_SHELF = "../index.html";
+document.write('<script src="../config.js?t=' + Date.now() + '"><\/script>');
+</script>
 </head>
 <body class="desk-page">
 <div id="desk">
@@ -148,6 +151,6 @@
 <div id="toast" hidden></div>
 
 <script src="../gate.js?v=4"></script>
-<script type="module" src="./js/main.js?v=4"></script>
+<script type="module" src="./js/main.js?v=5"></script>
 </body>
 </html>

@@ -1,9 +1,9 @@
-import * as api from "./api.js?v=4";
-import { createDesk } from "./desk.js?v=4";
-import { createReader, firstPageUrls } from "./reader.js?v=4";
+import * as api from "./api.js?v=5";
+import { createDesk } from "./desk.js?v=5";
+import { createReader, firstPageUrls } from "./reader.js?v=5";
 
-const G = window.FamiGate;
-const SKIN = "famibook.desk.skin";
+const G = api.gate;
+const SKIN = api.NS + ".desk.skin";
 const SKINS = [
   { id: "oak", name: "橡木", color: "#b98a5a" },
   { id: "walnut", name: "胡桃", color: "#5b3d28" },
@@ -73,9 +73,14 @@ function buildMenu(lib) {
   faceBtn.addEventListener("click", () => { menuMask.hidden = false; });
   document.getElementById("menuClose").addEventListener("click", () => { menuMask.hidden = true; });
   menuMask.addEventListener("click", (e) => { if (e.target === menuMask) menuMask.hidden = true; });
-  document.getElementById("oldShelfBtn").addEventListener("click", () => {
-    location.href = "../index.html" + (api.key ? "?k=" + encodeURIComponent(api.key) + "#k=" + encodeURIComponent(api.key) : "");
-  });
+  const oldShelf = document.getElementById("oldShelfBtn");
+  if (window.DESK_OLD_SHELF) {
+    oldShelf.addEventListener("click", () => {
+      location.href = window.DESK_OLD_SHELF + (api.key ? "?k=" + encodeURIComponent(api.key) + "#k=" + encodeURIComponent(api.key) : "");
+    });
+  } else {
+    oldShelf.hidden = true;
+  }
 }
 
 async function boot() {
@@ -86,6 +91,7 @@ async function boot() {
   applySkin(localSkin);
   if (api.key && !api.DEMO) { G.savePersonal(api.key); G.pinKey(api.key); }
   if (!api.key && !api.DEMO) {
+    if (window.DESK_ON_DENIED) { window.DESK_ON_DENIED(); return; }
     waitText.textContent = "請用你的鑰匙網址打開";
     return;
   }
@@ -95,6 +101,7 @@ async function boot() {
       lib = api.DEMO ? api.demoLibrary(api.DEMO) : await api.get("/v2/library");
     } catch (e) {
       if (e && e.status === 401) {
+        if (window.DESK_ON_DENIED) { window.DESK_ON_DENIED(); return; }
         waitText.textContent = "這把鑰匙打不開,請用你的鑰匙網址";
         return;
       }

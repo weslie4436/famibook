@@ -1,7 +1,7 @@
 /* 書桌：書可以亂丟在桌上，也可以排回書櫃。 */
-import * as api from "./api.js?v=4";
+import * as api from "./api.js?v=5";
 
-const STORE = "famibook.desk.v2";
+const STORE = api.NS + ".desk.v2";
 const FRICTION = 3.0;
 const SPIN_FRICTION = 3.5;
 const HELD_SPIN_FRICTION = 7;

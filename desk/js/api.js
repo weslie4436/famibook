@@ -1,4 +1,9 @@
-const G = window.FamiGate;
+const G = window.FamiGate || window.YRoomGate;
+
+/** Each product that mounts the desk says where its shared files live and which name its saved state goes under. */
+export const ROOT = window.DESK_ROOT || "../";
+export const NS = window.DESK_NS || "famibook";
+export const gate = G;
 const qs = new URLSearchParams(location.search);
 
 export const DEMO = parseInt(qs.get("demo") || "0", 10) || 0;
@@ -7,8 +12,8 @@ export const key = G.currentKey();
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 let devApi = "";
 if (LOCAL) {
-  devApi = qs.get("api") || sessionStorage.getItem("famibook.devApi") || "";
-  if (devApi) sessionStorage.setItem("famibook.devApi", devApi);
+  devApi = qs.get("api") || sessionStorage.getItem(NS + ".devApi") || "";
+  if (devApi) sessionStorage.setItem(NS + ".devApi", devApi);
 }
 
 export function origin() {
@@ -57,7 +62,7 @@ export const faceUrl = (rev) => url("/v2/img/face", { r: rev || 0 });
 export function reloadConfig() {
   return new Promise((resolve) => {
     const s = document.createElement("script");
-    s.src = "../config.js?t=" + Date.now();
+    s.src = ROOT + "config.js?t=" + Date.now();
     s.onload = s.onerror = () => { s.remove(); resolve(); };
     document.head.appendChild(s);
   });

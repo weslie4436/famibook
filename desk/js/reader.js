@@ -1,7 +1,7 @@
 /* 閱讀器：頁面跟著手指走；直放單頁、橫放雙頁；雙指放大。 */
-import * as api from "./api.js?v=4";
+import * as api from "./api.js?v=5";
 
-const PREFS = "famibook.reader.v2";
+const PREFS = api.NS + ".reader.v2";
 const THEMES = [
   { id: "white", name: "白", color: "#ffffff" },
   { id: "sepia", name: "米", color: "#f1e6cc" },
