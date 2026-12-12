@@ -1,5 +1,5 @@
 /* 閱讀器：頁面跟著手指走；直放單頁、橫放雙頁；雙指放大。 */
-import * as api from "./api.js?v=6";
+import * as api from "./api.js?v=7";
 
 const PREFS = api.NS + ".reader.v2";
 const THEMES = [
@@ -125,8 +125,29 @@ export function createReader(opts) {
     }
   }
 
+  // iOS paints the status-bar and home-indicator strips with the page's own colours,
+  // so while a book is open the page takes the reader's colour (and gives it back on close).
+  let pageTint = null;
+  function tintPage(on) {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    const html = document.documentElement;
+    if (on) {
+      if (!pageTint) pageTint = { meta: meta ? meta.content : "", html: html.style.background, body: document.body.style.background };
+      const color = (THEMES.find((t) => t.id === prefs.theme) || THEMES[0]).color;
+      if (meta) meta.content = color;
+      html.style.background = color;
+      document.body.style.background = color;
+    } else if (pageTint) {
+      if (meta) meta.content = pageTint.meta;
+      html.style.background = pageTint.html;
+      document.body.style.background = pageTint.body;
+      pageTint = null;
+    }
+  }
+
   function applyTheme() {
     root.dataset.theme = prefs.theme;
+    if (pageTint) tintPage(true);
     themesBox.querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.id === prefs.theme));
   }
 
@@ -275,6 +296,7 @@ export function createReader(opts) {
   function firstPaintDone() {
     if (book) preload();
     root.classList.remove("opening");
+    tintPage(true);
     if (dropLift) { dropLift(); dropLift = null; }
   }
 
@@ -709,6 +731,7 @@ export function createReader(opts) {
     book = null;
     root.hidden = true;
     root.classList.remove("chrome", "zoomed", "opening");
+    tintPage(false);
     setMask.hidden = true;
     endMask.hidden = true;
     peek.hidden = true;
