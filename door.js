@@ -1307,6 +1307,11 @@
         return;
       }
       const x = await window.FamiGate.api("/api/door", key, { timeout: 20000 });
+      if (x.res && (x.res.status === 401 || x.res.status === 403)) {
+        setBoot(false);
+        if (statusEl) statusEl.textContent = "版本已更新，請聯絡開發者";
+        return;
+      }
       if (!x.res.ok || !x.j) {
         if (statusEl) statusEl.textContent = "維護中,請5分鐘後再試";
         scheduleReconnect();
