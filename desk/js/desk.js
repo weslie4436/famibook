@@ -1,5 +1,5 @@
 /* 書桌：書可以亂丟在桌上，也可以排回書櫃。 */
-import * as api from "./api.js?v=5";
+import * as api from "./api.js?v=6";
 
 const STORE = api.NS + ".desk.v2";
 const FRICTION = 3.0;

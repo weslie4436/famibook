@@ -1,6 +1,6 @@
-import * as api from "./api.js?v=5";
-import { createDesk } from "./desk.js?v=5";
-import { createReader, firstPageUrls } from "./reader.js?v=5";
+import * as api from "./api.js?v=6";
+import { createDesk } from "./desk.js?v=6";
+import { createReader, firstPageUrls } from "./reader.js?v=6";
 
 const G = api.gate;
 const SKIN = api.NS + ".desk.skin";
@@ -74,7 +74,9 @@ function buildMenu(lib) {
   document.getElementById("menuClose").addEventListener("click", () => { menuMask.hidden = true; });
   menuMask.addEventListener("click", (e) => { if (e.target === menuMask) menuMask.hidden = true; });
   const oldShelf = document.getElementById("oldShelfBtn");
-  if (window.DESK_OLD_SHELF) {
+  if (!oldShelf) {
+    // this product has no older shelf to go back to
+  } else if (window.DESK_OLD_SHELF) {
     oldShelf.addEventListener("click", () => {
       location.href = window.DESK_OLD_SHELF + (api.key ? "?k=" + encodeURIComponent(api.key) + "#k=" + encodeURIComponent(api.key) : "");
     });
