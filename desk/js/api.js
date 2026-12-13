@@ -34,6 +34,7 @@ async function call(path, params, init, timeout) {
     if (!res.ok) {
       const err = new Error("http " + res.status);
       err.status = res.status;
+      try { err.code = String((await res.json()).error || ""); } catch (e) { err.code = ""; }
       throw err;
     }
     return await res.json();

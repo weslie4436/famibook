@@ -1,5 +1,5 @@
 /* 書桌：書可以亂丟在桌上，也可以排回書櫃。 */
-import * as api from "./api.js?v=7";
+import * as api from "./api.js?v=8";
 
 const STORE = api.NS + ".desk.v2";
 const FRICTION = 3.0;
@@ -36,7 +36,9 @@ export function createDesk(opts) {
   let cam = 0, camV = 0;
   let mode = "mess";
   let holdTimer = 0;
-  const HOLD_MS = 600; // a still finger on bare wood this long re-tosses the books
+  const HOLD_MS = 600; // a still finger this long: on bare wood re-tosses the books, on a book opens its menu
+  let choosing = null; // while set, the next book tapped is handed to this instead of being opened
+  const canHold = () => !!(opts.onHold && opts.canHold && opts.canHold());
   function clearHold() { clearTimeout(holdTimer); holdTimer = 0; }
   let zTop = 1;
   let bodies = [];
@@ -111,7 +113,7 @@ export function createDesk(opts) {
 
   function itemOf(id) {
     const series = lib.series[id];
-    if (series) return { id: id, series: true, title: series.t, vols: series.vols };
+    if (series) return { id: id, series: true, title: series.t, vols: series.vols, virt: !!series.virt };
     return { id: id, series: false, title: lib.books[id].t, vols: null };
   }
 
@@ -464,10 +466,19 @@ export function createDesk(opts) {
     const b = el ? el.__body : null;
     ptr.body = b || null;
     clearHold();
-    if (!b && mode === "mess") {
+    if (!b && mode === "mess" && !choosing) {
       holdTimer = setTimeout(() => {
         holdTimer = 0;
         if (ptr.id != null && !ptr.moved) toss();
+      }, HOLD_MS);
+    }
+    if (b && !choosing && canHold()) {
+      holdTimer = setTimeout(() => {
+        holdTimer = 0;
+        if (ptr.id == null || ptr.moved || ptr.body !== b) return;
+        ptr.moved = true; // this press is spent: it neither opens nor drags the book
+        ptr.body = null;
+        opts.onHold(b.item, b.el);
       }, HOLD_MS);
     }
     if (b && !b.item.series && opts.onPress) opts.onPress(b.id);
@@ -541,6 +552,13 @@ export function createDesk(opts) {
   /* ---------- 拿起來 ---------- */
 
   function pick(b) {
+    if (choosing) {
+      const give = choosing;
+      choosing = null;
+      document.body.classList.remove("choosing");
+      give(b.item);
+      return;
+    }
     if (mode === "mess") { b.z = zTop++; b.dirty = true; saveSoon(); }
     if (b.item.series) openFan(b);
     else opts.onOpen(b.id, b.el);
@@ -619,8 +637,26 @@ export function createDesk(opts) {
       }
       cell.style.setProperty("--fd", Math.min(i * 16, 420) + "ms");
       cell.style.setProperty("--rest", ((((i * 53) % 7) - 3) * 0.45) + "deg");
-      cell.addEventListener("pointerdown", () => { if (opts.onPress) opts.onPress(id); });
-      cell.addEventListener("click", () => opts.onOpen(id, cell));
+      let cellHold = 0, heldOpen = false, downX = 0, downY = 0;
+      const stopHold = () => { clearTimeout(cellHold); cellHold = 0; };
+      cell.addEventListener("pointerdown", (e) => {
+        if (opts.onPress) opts.onPress(id);
+        heldOpen = false;
+        downX = e.clientX; downY = e.clientY;
+        stopHold();
+        if (!canHold()) return;
+        cellHold = setTimeout(() => {
+          cellHold = 0;
+          heldOpen = true; // the click that follows the release must not open the book
+          opts.onHold({ id: id, series: false, title: book.t, vols: null, stack: b.item }, cell);
+        }, HOLD_MS);
+      });
+      cell.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - downX, e.clientY - downY) > TAP_MOVE) stopHold(); });
+      ["pointerup", "pointercancel", "pointerleave"].forEach((n) => cell.addEventListener(n, stopHold));
+      cell.addEventListener("click", () => {
+        if (heldOpen) { heldOpen = false; return; }
+        opts.onOpen(id, cell);
+      });
       fanGrid.appendChild(cell);
     });
     if (upNext && opts.onPress) opts.onPress(upNext);
@@ -725,5 +761,12 @@ export function createDesk(opts) {
     wake();
   }
 
-  return { load: load, refresh: refresh, lift: lift, closeFan: closeFan, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
+  /** The next book tapped goes to fn instead of opening; choose(null) calls it off. */
+  function choose(fn) {
+    choosing = fn || null;
+    document.body.classList.toggle("choosing", !!choosing);
+    if (choosing) closeFan();
+  }
+
+  return { load: load, refresh: refresh, lift: lift, closeFan: closeFan, choose: choose, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
 }
