@@ -1,5 +1,5 @@
 /* 閱讀器：頁面跟著手指走；直放單頁、橫放雙頁；雙指放大。 */
-import * as api from "./api.js?v=9";
+import * as api from "./api.js?v=10";
 
 const PREFS = api.NS + ".reader.v2";
 const THEMES = [
@@ -70,6 +70,16 @@ export function createReader(opts) {
   const root = document.getElementById("reader");
   const stage = document.getElementById("rdStage");
   const wait = document.getElementById("rdWait");
+  // Built here rather than in each room's index.html (home-screen icons keep an old index.html).
+  wait.textContent = "";
+  wait.className = "rd-wait";
+  const waitTrack = document.createElement("span");
+  waitTrack.className = "rd-wait-track";
+  const waitBar = document.createElement("i");
+  waitTrack.appendChild(waitBar);
+  const waitPct = document.createElement("b");
+  wait.appendChild(waitTrack);
+  wait.appendChild(waitPct);
   const title = document.getElementById("rdTitle");
   const slider = document.getElementById("rdSlider");
   const count = document.getElementById("rdCount");
@@ -191,18 +201,52 @@ export function createReader(opts) {
     slider.dir = book.rtl ? "rtl" : "ltr";
   }
 
-  function imgFor(pageIndex, urgent) {
+  const pageSrc = (n) => api.pageUrl(book.id, n, book.pages[n][4]);
+  const thumbSrc = (n) => api.thumbUrl(book.id, n, book.pages[n][4]);
+
+  /**
+   * The page picture, plus a small blurred copy under it while the sharp one is still on its way.
+   * The sharp one comes from api.pages (ordered, cancellable, with progress); the blurred one is a
+   * plain picture request of a few tens of KB.
+   */
+  function imgFor(pageIndex, pane) {
     const img = document.createElement("img");
-    img.fetchPriority = urgent ? "high" : "low";
     img.alt = "";
     img.draggable = false;
     img.decoding = "async";
-    if (!api.DEMO) api.loadImage(img, api.pageUrl(book.id, pageIndex, book.pages[pageIndex][4]));
-    return img;
+    if (api.DEMO) return [img];
+    const src = pageSrc(pageIndex);
+    const had = api.pages.peek(src);
+    if (had && had.state === "done") {
+      img.src = had.blob;
+      return [img];
+    }
+    const blur = document.createElement("img");
+    blur.alt = "";
+    blur.draggable = false;
+    blur.className = "rd-blur";
+    blur.fetchPriority = "high";   // a few tens of KB: it should land well before the sharp page
+    blur.dataset.src = thumbSrc(pageIndex);
+    if (!root.classList.contains("opening")) blur.src = blur.dataset.src;   // opening: the first page goes first
+    img.classList.add("rd-coming");
+    const show = () => {
+      img.classList.remove("rd-coming");
+      setTimeout(() => blur.remove(), 260);
+    };
+    img.addEventListener("load", show, { once: true });
+    const off = api.pages.watch(src, (it) => {
+      if (it.state === "done") { off(); img.src = it.blob; }
+      else if (it.state === "failed") { off(); api.loadImage(img, src); }
+      else if (pane === panes[1]) paintWait();
+    });
+    (pane.__off || (pane.__off = [])).push(off);
+    return [blur, img];
   }
 
-  /** Empty a pane AND stop its downloads: a flipped-past page must not keep hogging the line. */
+  /** Empty a pane and let go of its downloads; api.pages stops the ones nobody wants any more. */
   function clearPane(pane) {
+    (pane.__off || []).forEach((off) => off());
+    pane.__off = [];
     const imgs = Array.from(pane.querySelectorAll("img"));
     pane.textContent = "";
     imgs.forEach((im) => { if (!im.complete) im.src = ""; });
@@ -236,11 +280,12 @@ export function createReader(opts) {
       box.className = "rd-leaf";
       box.style.width = Math.round(p.w * k) + "px";
       box.style.height = Math.round(p.h * k) + "px";
-      const img = imgFor(p.page, Number(pane.dataset.index) === si);
-      img.style.width = Math.round(p.full * k) + "px";
-      img.style.height = Math.round(p.h * k) + "px";
-      img.style.left = -Math.round(p.x0 * k) + "px";
-      box.appendChild(img);
+      for (const img of imgFor(p.page, pane)) {
+        img.style.width = Math.round(p.full * k) + "px";
+        img.style.height = Math.round(p.h * k) + "px";
+        img.style.left = -Math.round(p.x0 * k) + "px";
+        box.appendChild(img);
+      }
       sheet.appendChild(box);
     }
     if (parts.length === 2) sheet.classList.add("is-double");
@@ -257,6 +302,7 @@ export function createReader(opts) {
   }
 
   function renderAll() {
+    wantAround();
     renderPane(panes[0], leftIndex());
     renderPane(panes[1], si);
     renderPane(panes[2], rightIndex());
@@ -265,33 +311,66 @@ export function createReader(opts) {
     afterTurn();
   }
 
-  let lookahead = [];
+  const AHEAD_FILES = 6;   // page files kept coming ahead of the reader (about 6–12 turns)
+  let thumbsAhead = [];
 
-  function preload() {
-    if (api.DEMO) return;
-    lookahead.forEach((im) => { if (!im.complete) im.src = ""; });
-    lookahead = [];
-    for (const d of [2, 3, -2]) {
-      const screen = screens[si + d];
-      if (!screen) continue;
-      for (const li of screen.leaves) {
-        const n = leaves[li].page;
-        const im = new Image();
-        im.src = api.pageUrl(book.id, n, book.pages[n][4]);
-        lookahead.push(im);
-      }
+  /** Tell api.pages what matters now: this screen, then the next ones in reading order, then one back. */
+  function wantAround() {
+    if (api.DEMO || !book) return;
+    const files = [];
+    const add = (s) => {
+      if (!screens[s]) return;
+      for (const li of screens[s].leaves) if (files.indexOf(leaves[li].page) < 0) files.push(leaves[li].page);
+    };
+    add(si);
+    const here = files.length;
+    for (let s = si + 1; s < screens.length && files.length - here < AHEAD_FILES; s++) add(s);
+    add(si - 1);
+    api.pages.want(files.map(pageSrc), here);
+    thumbFiles = files.slice(here);
+    if (!root.classList.contains("opening")) fetchThumbs();
+  }
+
+  // The blurred stand-ins are tiny; fetch them for the coming pages so even an outrun page shows
+  // something. Not while a book is opening: then the first page has the line to itself.
+  let thumbFiles = [];
+  function fetchThumbs() {
+    thumbsAhead = thumbFiles.map((n) => { const im = new Image(); im.src = thumbSrc(n); return im; });
+  }
+
+  /** The bar at the bottom: how much of the screen on display has arrived. */
+  function paintWait() {
+    const sharp = Array.from(panes[1].querySelectorAll("img:not(.rd-blur)"));
+    const pending = sharp.filter((im) => !(im.complete && im.naturalWidth));
+    if (!pending.length) return false;
+    let got = 0, all = 0;
+    const seen = new Set();
+    for (const leaf of (screens[si] ? screens[si].leaves : [])) {
+      const src = pageSrc(leaves[leaf].page);
+      if (seen.has(src)) continue;
+      seen.add(src);
+      const it = api.pages.peek(src);
+      if (!it) continue;
+      if (it.state === "done") { got += 1; all += 1; continue; }
+      all += 1;
+      if (it.total) got += Math.min(1, it.loaded / it.total);
     }
+    const pct = all ? Math.floor((got / all) * 100) : 0;
+    waitBar.style.transform = "scaleX(" + Math.max(0.03, pct / 100) + ")";
+    waitPct.textContent = pct + "%";
+    return true;
   }
 
   function watchLoading() {
     clearTimeout(waitTimer);
-    const imgs = Array.from(panes[1].querySelectorAll("img"));
-    const pending = imgs.filter((im) => !im.complete);
+    const sharp = Array.from(panes[1].querySelectorAll("img:not(.rd-blur)"));
+    const pending = sharp.filter((im) => !(im.complete && im.naturalWidth));
     if (!pending.length || api.DEMO) {
       wait.hidden = true;
       firstPaintDone();
       return;
     }
+    paintWait();
     waitTimer = setTimeout(() => { wait.hidden = false; }, 220);
     let left = pending.length;
     const done = () => {
@@ -305,8 +384,12 @@ export function createReader(opts) {
   }
 
   function firstPaintDone() {
-    if (book) preload();
+    const wasOpening = root.classList.contains("opening");
     root.classList.remove("opening");
+    if (wasOpening) {
+      stage.querySelectorAll("img.rd-blur:not([src])").forEach((im) => { im.src = im.dataset.src; });
+      fetchThumbs();
+    }
     tintPage(true);
     if (dropLift) { dropLift(); dropLift = null; }
   }
@@ -345,10 +428,12 @@ export function createReader(opts) {
   function rotate(side) {
     if (side === "left") {
       si = leftIndex();
+      wantAround();
       panes = [panes[2], panes[0], panes[1]];
       renderPane(panes[0], leftIndex());
     } else {
       si = rightIndex();
+      wantAround();
       panes = [panes[1], panes[2], panes[0]];
       renderPane(panes[2], rightIndex());
     }
@@ -740,6 +825,8 @@ export function createReader(opts) {
     loadSeq += 1;
     const id = book ? book.id : "";
     book = null;
+    api.pages.want([]);
+    thumbsAhead = [];
     root.hidden = true;
     root.classList.remove("chrome", "zoomed", "opening");
     tintPage(false);

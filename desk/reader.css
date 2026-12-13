@@ -68,14 +68,49 @@
   pointer-events: none;
 }
 
+/* 還沒到的頁：先放糊的小圖，清楚的到了淡入蓋上 */
+.rd-leaf img.rd-blur { filter: blur(6px); transform: scale(1.02); transform-origin: 0 0; }
+#reader[data-theme="black"] .rd-leaf img.rd-blur { filter: blur(6px) brightness(0.86); }
+.rd-leaf img.rd-coming { opacity: 0; }
+.rd-leaf img:not(.rd-blur) { transition: opacity 0.22s ease-out; }
+
+/* 下載進度：底部一條細線＋百分比，不遮畫面 */
 #rdWait {
   position: absolute;
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(20, 16, 12, 0.62);
+  color: #fff;
+  font: 600 12px/1 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
+  z-index: 3;
 }
 #rdWait[hidden] { display: none; }
+#reader.chrome #rdWait { bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 6; }   /* above the open toolbar */
+.rd-wait-track {
+  position: relative;
+  width: 96px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.25);
+}
+.rd-wait-track i {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  transform: scaleX(0.03);
+  transform-origin: 0 50%;
+  transition: transform 0.2s linear;
+}
+#rdWait b { min-width: 30px; text-align: right; font-weight: 600; }
 
 .rd-chrome {
   position: absolute;
@@ -168,5 +203,5 @@
 
 /* 等書的時候：封面留在中間，豆豆在封面下方 */
 #reader.opening { background: rgba(20, 16, 12, 0.92); }
-#reader.opening #rdWait { top: auto; bottom: 5%; transform: translateX(-50%); }
+#reader.opening #rdWait { bottom: 5%; }
 #reader.opening .rd-chrome { display: none; }

@@ -136,9 +136,205 @@ export function prefetchBook(id, makeFirstUrls) {
   const fresh = !bookAsk.has(id) || Date.now() - bookAsk.get(id).at >= 60000;
   const promise = book(id);
   if (!fresh) return;
-  promise.then((m) => {
-    for (const src of makeFirstUrls(m)) { const im = new Image(); im.fetchPriority = "high"; im.src = src; }
-  }).catch(() => {});
+  promise.then((m) => { const first = makeFirstUrls(m); pages.want(first, 1); }).catch(() => {});
 }
+
+/* ---------- 頁面下載（閱讀器專用） ----------
+ * One place decides which page pictures come down the line, in what order, and how far each has got.
+ * - The reader says which pages it wants, most urgent first; at most two download at once, so the
+ *   next page finishes first instead of sharing the line with five others.
+ * - Pages that drop out of the list stop downloading (a flipped-past page must not hog the line).
+ * - A download that stops moving for STALL_MS is asked again; one that is merely slow is left alone.
+ * - Finished pictures are kept as blob addresses while wanted, so a turn shows them at once.
+ */
+const PAGE_PARALLEL = 2;
+const STALL_MS = 7000;
+const PAGE_TRIES = 4;
+const KEEP_EXTRA = 6;
+
+function createPages() {
+  const items = new Map();   // url -> item
+  let order = [];
+  let urgent = 0;            // the first `urgent` pages are on screen: nothing else starts until they are in
+  let extra = [];            // finished but no longer wanted, newest last
+
+  const item = (u) => {
+    let it = items.get(u);
+    if (!it) {
+      it = { url: u, state: "idle", loaded: 0, total: 0, blob: "", tries: 0, ctrl: null, timer: 0, wait: 0, subs: new Set() };
+      items.set(u, it);
+    }
+    return it;
+  };
+
+  const tell = (it) => { it.subs.forEach((fn) => { try { fn(it); } catch (e) {} }); };
+
+  function stop(it) {
+    clearTimeout(it.timer);
+    clearTimeout(it.wait);
+    if (it.ctrl) it.ctrl.abort();
+    it.ctrl = null;
+    if (it.state === "loading" || it.state === "retry") { it.state = "idle"; it.loaded = 0; }
+  }
+
+  function forget(it) {
+    stop(it);
+    if (it.blob) URL.revokeObjectURL(it.blob);
+    items.delete(it.url);
+  }
+
+  async function run(it) {
+    it.state = "loading";
+    it.loaded = 0;
+    const ctrl = (it.ctrl = new AbortController());
+    const arm = () => {
+      clearTimeout(it.timer);
+      it.timer = setTimeout(() => ctrl.abort("stall"), STALL_MS);
+    };
+    arm();
+    try {
+      const near = order.indexOf(it.url) < Math.max(1, urgent);
+      const res = await fetch(it.url + (it.tries ? "&try=" + it.tries : ""), { mode: "cors", signal: ctrl.signal, priority: near ? "high" : "low" });
+      if (!res.ok) throw new Error("http " + res.status);
+      it.total = Number(res.headers.get("Content-Length")) || 0;
+      let blob;
+      if (res.body && res.body.getReader) {
+        const reader = res.body.getReader();
+        const parts = [];
+        for (;;) {
+          const step = await reader.read();
+          if (step.done) break;
+          parts.push(step.value);
+          it.loaded += step.value.byteLength;
+          arm();
+          tell(it);
+        }
+        blob = new Blob(parts, { type: res.headers.get("Content-Type") || "image/webp" });
+      } else {
+        blob = await res.blob();
+        it.loaded = blob.size;
+      }
+      clearTimeout(it.timer);
+      if (it.ctrl !== ctrl) return;
+      it.ctrl = null;
+      it.blob = URL.createObjectURL(blob);
+      it.state = "done";
+      it.total = it.total || it.loaded;
+      tell(it);
+    } catch (err) {
+      clearTimeout(it.timer);
+      if (it.ctrl !== ctrl) return;          // stopped on purpose: no longer wanted
+      it.ctrl = null;
+      it.tries += 1;
+      if (it.tries >= PAGE_TRIES) {
+        it.state = "failed";                 // the reader falls back to a plain picture request
+        tell(it);
+      } else {
+        it.state = "retry";
+        it.wait = setTimeout(() => { if (it.state === "retry") { it.state = "idle"; pump(); } }, 500 * it.tries * it.tries);
+      }
+    }
+    pump();
+  }
+
+  function pump() {
+    let busy = 0;
+    for (const u of order) if (items.get(u) && items.get(u).state === "loading") busy += 1;
+    const onScreen = order.slice(0, urgent).filter((u) => items.get(u) && items.get(u).state !== "done");
+    const allowed = onScreen.length ? onScreen : order;
+    for (const u of allowed) {
+      if (busy >= PAGE_PARALLEL) break;
+      const it = items.get(u);
+      if (it && it.state === "idle") { busy += 1; run(it); }
+    }
+  }
+
+  /** The pages wanted now, most urgent first (the first `now` of them are on screen). Everything else stops. */
+  function want(urls, now) {
+    order = urls.filter((u, i) => u && urls.indexOf(u) === i);
+    urgent = now || 0;
+    const keep = new Set(order);
+    for (const it of Array.from(items.values())) {
+      if (keep.has(it.url)) continue;
+      if (it.state === "done") {
+        if (extra.indexOf(it.url) < 0) extra.push(it.url);
+      } else if (!it.subs.size) {
+        forget(it);
+      } else {
+        stop(it);
+      }
+    }
+    extra = extra.filter((u) => !keep.has(u) && items.has(u));
+    while (extra.length > KEEP_EXTRA) {
+      const it = items.get(extra.shift());
+      if (it && !it.subs.size) forget(it);
+    }
+    order.forEach(item);
+    pump();
+  }
+
+  /** Follow one page: fn(item) on every step and when it is done or has failed. Returns an unsubscribe. */
+  function watch(u, fn) {
+    const it = item(u);
+    it.subs.add(fn);
+    if (it.state === "idle" && order.indexOf(u) < 0) { order.push(u); pump(); }
+    return () => { it.subs.delete(fn); };
+  }
+
+  const peek = (u) => items.get(u) || null;
+  const busy = () => Array.from(items.values()).some((it) => it.state === "loading" || it.state === "retry");
+  return { want: want, watch: watch, peek: peek, busy: busy };
+}
+
+export const pages = createPages();
+
+/* ---------- 封面預抓 ----------
+ * Covers of the volumes in each stack are fetched into the phone's cache ahead of time, a few at
+ * a time and only while no page is downloading, so opening a stack shows them at once. A stack the
+ * finger is on goes to the front of the line.
+ */
+function createCoverWarmer() {
+  const queue = [];
+  const done = new Set();
+  const held = new Set();
+  let running = 0;
+  let waiting = 0;
+
+  function next() {
+    while (running < 3 && queue.length) {
+      if (pages.busy()) {
+        if (!waiting) waiting = setTimeout(() => { waiting = 0; next(); }, 1500);
+        return;
+      }
+      const u = queue.shift();
+      if (done.has(u)) continue;
+      running += 1;
+      const im = new Image();
+      im.fetchPriority = "low";
+      held.add(im);
+      const fin = (ok) => { held.delete(im); running -= 1; if (ok) done.add(u); next(); };
+      im.onload = () => fin(true);
+      im.onerror = () => fin(false);
+      im.src = u;
+    }
+  }
+
+  function add(urls, front) {
+    const fresh = urls.filter((u) => u && !done.has(u));
+    for (const u of fresh) {
+      const at = queue.indexOf(u);
+      if (at >= 0) {
+        if (!front) continue;
+        queue.splice(at, 1);
+      }
+      if (front) queue.splice(fresh.indexOf(u), 0, u);
+      else queue.push(u);
+    }
+    next();
+  }
+  return { add: add };
+}
+
+export const covers = DEMO ? { add() {} } : createCoverWarmer();
 
 export function forgetBook(id) { bookAsk.delete(id); }

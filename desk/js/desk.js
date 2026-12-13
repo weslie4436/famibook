@@ -1,5 +1,5 @@
 /* 書桌：書可以亂丟在桌上，也可以排回書櫃。 */
-import * as api from "./api.js?v=9";
+import * as api from "./api.js?v=10";
 
 const STORE = api.NS + ".desk.v2";
 const FRICTION = 3.0;
@@ -489,6 +489,7 @@ export function createDesk(opts) {
       }, HOLD_MS);
     }
     if (b && !b.item.series && opts.onPress) opts.onPress(b.id);
+    if (b && b.item.series) api.covers.add(b.item.vols.map(fanCover), true);   // the fan may open: its covers first
     if (b && mode === "mess" && b.tx == null) {
       b.vx = b.vy = 0;
       const dx = e.clientX - b.x, dy = e.clientY + cam - b.y;
@@ -609,6 +610,20 @@ export function createDesk(opts) {
     return "";
   }
 
+  /** The cover a fan cell shows; the warmer fetches exactly this address so the cell finds it cached. */
+  function fanCover(id) {
+    const book = lib.books[id];
+    return api.coverUrl(id, book ? book.cr : 0, 320);
+  }
+
+  /** Every stack's covers, the stacks read most recently first. */
+  function warmFans() {
+    if (api.DEMO || !lib) return;
+    const last = (sid) => Math.max(0, ...lib.series[sid].vols.map((id) => (lib.books[id] && lib.books[id].p ? lib.books[id].p[2] || 0 : 0)));
+    const sids = Object.keys(lib.series).sort((a, b) => last(b) - last(a));
+    api.covers.add([].concat(...sids.map((sid) => lib.series[sid].vols.map(fanCover))));
+  }
+
   function openFan(b) {
     fanFor = b;
     const box = b.el.getBoundingClientRect();
@@ -629,8 +644,8 @@ export function createDesk(opts) {
       } else {
         const img = document.createElement("img");
         img.alt = "";
-        img.loading = i < 12 ? "eager" : "lazy";
-        api.loadImage(img, api.coverUrl(id, book.cr, 320));
+        img.fetchPriority = i < 12 ? "high" : "low";
+        api.loadImage(img, fanCover(id));
         cell.appendChild(img);
       }
       addTag(cell, book.v != null ? String(book.v) : "", false);
@@ -735,6 +750,7 @@ export function createDesk(opts) {
     mode = "mess";
     setMode(saved.mode, true);
     wake();
+    setTimeout(warmFans, 2500);   // after the desk's own covers have come in
   }
 
   /** New numbers after reading; books that arrived since last time drop onto the part of the desk in view. */
