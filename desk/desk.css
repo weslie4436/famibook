@@ -452,9 +452,17 @@ body[data-skin="slate"] .plank { background: linear-gradient(180deg, #24272d 0%,
   text-decoration: none;
 }
 .desk-bar .desk-find {
-  min-width: 120px;
+  flex: 1 1 0;
+  min-width: 72px;
 }
-@media (max-width: 430px) {
+/* whatever the phone's width or font metrics, a pill may clip its label but never leaves the bar */
+.desk-bar .desk-pill {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
   .desk-bar {
     gap: 6px;
     padding: 6px;
@@ -462,5 +470,13 @@ body[data-skin="slate"] .plank { background: linear-gradient(180deg, #24272d 0%,
   .desk-bar .desk-pill {
     padding: 0 10px;
     font-size: 14px;
+  }
+}
+/* iOS home-screen apps report a viewport shorter than the screen (by the status bar) while drawing
+   from the very top, which left a bare strip under the desk; the large viewport is the real screen. */
+@supports (height: 100lvh) {
+  #desk {
+    bottom: auto;
+    height: 100lvh;
   }
 }
