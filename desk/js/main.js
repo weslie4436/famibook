@@ -1,5 +1,5 @@
 import * as api from "./api.js?v=7";
-import { createDesk } from "./desk.js?v=7";
+import { createDesk } from "./desk.js?v=8";
 import { createReader, firstPageUrls } from "./reader.js?v=7";
 
 const G = api.gate;
@@ -85,6 +85,22 @@ function buildMenu(lib) {
     });
     box.appendChild(b);
   });
+  // Arranging and re-tossing are occasional: they live in this sheet, not on the desk bar.
+  const acts = [document.getElementById("modeBtn"), document.getElementById("tossBtn")].filter(Boolean);
+  if (acts.length && !document.getElementById("deskActs")) {
+    const label = document.createElement("p");
+    label.className = "sheet-label";
+    label.textContent = "擺法";
+    const row = document.createElement("div");
+    row.className = "desk-acts";
+    row.id = "deskActs";
+    acts.forEach((b) => {
+      row.appendChild(b);
+      b.addEventListener("click", () => { menuMask.hidden = true; });
+    });
+    box.parentNode.appendChild(label);
+    box.parentNode.appendChild(row);
+  }
   faceBtn.addEventListener("click", () => { menuMask.hidden = false; });
   document.getElementById("menuClose").addEventListener("click", () => { menuMask.hidden = true; });
   menuMask.addEventListener("click", (e) => { if (e.target === menuMask) menuMask.hidden = true; });

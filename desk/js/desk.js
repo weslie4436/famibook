@@ -35,6 +35,9 @@ export function createDesk(opts) {
   let W = 0, Hv = 0, H = 0, bw = 100, bh = 142;
   let cam = 0, camV = 0;
   let mode = "mess";
+  let holdTimer = 0;
+  const HOLD_MS = 600; // a still finger on bare wood this long re-tosses the books
+  function clearHold() { clearTimeout(holdTimer); holdTimer = 0; }
   let zTop = 1;
   let bodies = [];
   let planks = [];
@@ -460,6 +463,13 @@ export function createDesk(opts) {
     const el = e.target && e.target.closest ? e.target.closest(".bk") : null;
     const b = el ? el.__body : null;
     ptr.body = b || null;
+    clearHold();
+    if (!b && mode === "mess") {
+      holdTimer = setTimeout(() => {
+        holdTimer = 0;
+        if (ptr.id != null && !ptr.moved) toss();
+      }, HOLD_MS);
+    }
     if (b && !b.item.series && opts.onPress) opts.onPress(b.id);
     if (b && mode === "mess" && b.tx == null) {
       b.vx = b.vy = 0;
@@ -482,6 +492,7 @@ export function createDesk(opts) {
     ptr.x = e.clientX; ptr.y = e.clientY; ptr.t = now;
     if (!ptr.moved && Math.hypot(ptr.x - ptr.sx, ptr.y - ptr.sy) > TAP_MOVE) {
       ptr.moved = true;
+      clearHold();
       const b = ptr.body;
       if (b && mode === "mess" && b.tx == null) {
         b.held = true;
@@ -496,6 +507,7 @@ export function createDesk(opts) {
 
   function endPointer(e, cancelled) {
     if (e.pointerId !== ptr.id) return;
+    clearHold();
     const b = ptr.body;
     const quick = performance.now() - ptr.st < TAP_MS;
     const stale = performance.now() - ptr.t > 90;

@@ -480,3 +480,15 @@ body[data-skin="slate"] .plank { background: linear-gradient(180deg, #24272d 0%,
     height: 100lvh;
   }
 }
+
+/* 排上書櫃／重灑 moved from the bar into the face sheet */
+.desk-acts {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+.desk-acts .desk-pill {
+  flex: 1 1 0;
+  height: 44px;
+  font-size: 15px;
+}
