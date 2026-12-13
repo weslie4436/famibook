@@ -52,6 +52,21 @@ reader = createReader({
   },
 });
 
+function renderRoomLinks() {
+  // A room may declare extra pills (window.DESK_LINKS = [{href, label}]); rooms that do not stay unchanged.
+  const links = Array.isArray(window.DESK_LINKS) ? window.DESK_LINKS : [];
+  const findBox = bar.querySelector(".desk-find");
+  links.forEach((l) => {
+    if (!l || !l.href || !l.label) return;
+    if (bar.querySelector('a[href="' + l.href + '"]')) return; // an older cached shell baked this one in
+    const a = document.createElement("a");
+    a.className = "desk-pill desk-link";
+    a.href = l.href;
+    a.textContent = l.label;
+    bar.insertBefore(a, findBox);
+  });
+}
+
 function buildMenu(lib) {
   document.getElementById("menuName").textContent = lib.me.name || "設定";
   const box = document.getElementById("deskSkins");
@@ -119,6 +134,7 @@ async function boot() {
   buildMenu(lib);
   applySkin(document.body.dataset.skin);
   desk.load(lib);
+  renderRoomLinks();
   wait.hidden = true;
   bar.hidden = false;
   faceBtn.hidden = false;

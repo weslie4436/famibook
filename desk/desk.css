@@ -444,3 +444,23 @@ body[data-skin="slate"] .plank { background: linear-gradient(180deg, #24272d 0%,
   pointer-events: none;
 }
 #toast[hidden] { display: none; }
+
+/* room-declared link pills share the bar; on narrow phones the pills give way, not the find box */
+.desk-pill.desk-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.desk-bar .desk-find {
+  min-width: 120px;
+}
+@media (max-width: 430px) {
+  .desk-bar {
+    gap: 6px;
+    padding: 6px;
+  }
+  .desk-bar .desk-pill {
+    padding: 0 10px;
+    font-size: 14px;
+  }
+}
