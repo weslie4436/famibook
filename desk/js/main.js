@@ -52,7 +52,12 @@ reader = createReader({
   toast: toast,
   async onClose() {
     if (api.DEMO) return;
-    try { const lib = await api.get("/v2/library"); desk.refresh(lib); paintTrashCount(lib.trash || 0); } catch (e) {}
+    try {
+      const lib = await api.get("/v2/library");
+      desk.refresh(lib);
+      paintTrashCount(lib.trash || 0);
+      if (typeof lib.restock === "number") paintRestock(lib.restock);
+    } catch (e) {}
   },
 });
 
@@ -124,6 +129,7 @@ async function reloadDesk() {
   const lib = await api.get("/v2/library", { fresh: 1 });
   desk.refresh(lib);
   paintTrashCount(lib.trash || 0);
+  if (typeof lib.restock === "number") paintRestock(lib.restock);
 }
 
 async function shelfChange(path, body, done) {
@@ -234,6 +240,191 @@ async function openTrash() {
   sheetNote(s, "放滿 " + data.keep_days + " 天會真的刪掉。");
 }
 
+/* ---------- 進貨（館主，只有接了抓書電腦的書庫才有） ---------- */
+
+let restockBtn = null;
+let restockTimer = 0;
+let lastDone = "";
+
+function paintRestock(n) {
+  if (restockBtn) restockBtn.querySelector(".tag-apply-face").textContent = "進貨" + (n ? "（" + n + "）" : "");
+  faceBtn.classList.toggle("has-alert", !!n);
+}
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+function stamp(at) {
+  const m = String(at || "").match(/^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d)/);
+  return m ? Number(m[1]) + "/" + Number(m[2]) + " " + m[3] : "還沒對過";
+}
+
+const RUN_TEXT = {
+  checking: (r) => "對帳中" + (r.note ? "：" + r.note : "…"),
+  capturing: (r) => "進貨中：" + (r.book || "") + (r.left > 1 ? "（還剩 " + r.left + " 本）" : ""),
+  waiting: (r) => r.note || "等待中",
+  signed_out: () => "BookWalker 登入過期了",
+  error: (r) => "上次出了問題：" + (r.note || ""),
+};
+
+async function restockCall(body) {
+  const data = body ? await api.post("/v2/restock", body) : await api.get("/v2/restock");
+  const n = data.missing.filter((m) => !m.tossed).length + data.new.reduce((a, s) => a + s.items.length, 0);
+  paintRestock(n);
+  return data;
+}
+
+function renderRestock(s, data) {
+  s.body.textContent = "";
+  const run = data.running || { state: "idle" };
+  const busy = run.state === "checking" || run.state === "capturing";
+  const head = el("div", "rs-head");
+  head.appendChild(el("span", "", busy ? RUN_TEXT[run.state](run) : "上次對帳 " + stamp(data.checked_at)));
+  if (!busy) {
+    const again = el("button", "chip", "現在對帳");
+    again.type = "button";
+    again.addEventListener("click", () => act(s, { action: "check" }, "開始對帳，約兩三分鐘"));
+    head.appendChild(again);
+  }
+  s.body.appendChild(head);
+  if (data.signed_in === false || run.state === "signed_out") {
+    sheetNote(s, "BookWalker 登入過期了，要在電腦上重新登入一次才能對帳和進貨。");
+  } else if (!busy && RUN_TEXT[run.state]) {
+    sheetNote(s, RUN_TEXT[run.state](run));
+  }
+
+  const list = el("div", "rs-list");
+  const missing = data.missing.filter((m) => !m.tossed);
+  const tossed = data.missing.filter((m) => m.tossed);
+  if (missing.length) {
+    const sec = el("div", "rs-sec");
+    sec.appendChild(el("b", "", "買了還沒進書庫（" + missing.length + "）"));
+    const todo = missing.filter((m) => !m.ordered).map((m) => m.id);
+    if (todo.length > 1) {
+      const all = el("button", "chip", "全部進貨");
+      all.type = "button";
+      all.addEventListener("click", () => act(s, { action: "order", ids: todo }, "排進去了：" + todo.length + " 本"));
+      sec.appendChild(all);
+    }
+    list.appendChild(sec);
+    groupMissing(missing).forEach((g) => list.appendChild(bookRow(s, g)));
+  }
+  data.new.forEach((ser) => {
+    const sec = el("div", "rs-sec");
+    sec.appendChild(el("b", "", ser.series));
+    const skip = el("button", "chip ghost", "不追了");
+    skip.type = "button";
+    skip.addEventListener("click", () => act(s, { action: "ignore", series_id: ser.series_id }, "不再提醒「" + ser.series + "」"));
+    sec.appendChild(skip);
+    list.appendChild(sec);
+    const sub = "你有到第 " + ser.have_upto + " 集" + (ser.gaps.length ? "，中間缺 " + ser.gaps.join("、") : "");
+    list.appendChild(el("p", "rs-sub", sub));
+    ser.items.forEach((it) => {
+      const row = el("div", "trash-row");
+      row.appendChild(el("b", "", it.title));
+      if (it.price != null) row.appendChild(el("small", "", it.price + " 元" + (it.list_price && it.list_price !== it.price ? "（原 " + it.list_price + "）" : "")));
+      const buy = el("a", "chip", "去買");
+      buy.href = it.url;
+      buy.target = "_blank";
+      buy.rel = "noopener";
+      row.appendChild(buy);
+      list.appendChild(row);
+    });
+  });
+  const trouble = (data.results || []).filter((r) => r.state !== "done").slice(0, 5);
+  if (trouble.length) {
+    list.appendChild(el("div", "rs-sec")).appendChild(el("b", "", "沒進成的"));
+    trouble.forEach((r) => {
+      const row = el("div", "trash-row");
+      row.appendChild(el("b", "", r.title || r.id));
+      row.appendChild(el("small", "", r.state === "held" ? "抓到的頁數不對" : "抓書失敗"));
+      const again = el("button", "chip", "再試");
+      again.type = "button";
+      again.addEventListener("click", () => act(s, { action: "order", ids: [r.id] }, "再排一次"));
+      row.appendChild(again);
+      list.appendChild(row);
+    });
+  }
+  if (tossed.length) sheetNote(s, "另有 " + tossed.length + " 本你丟到回收區的書不算在內。");
+  if (!missing.length && !data.new.length && !trouble.length) {
+    list.appendChild(el("p", "sheet-note", data.checked_at ? "都齊了：買的書都在書庫，追的系列也沒有新集。" : "還沒對過帳，按「現在對帳」。"));
+  }
+  s.body.appendChild(list);
+  if (data.store_note) sheetNote(s, data.store_note + "。");
+  if (data.ignored) sheetNote(s, "有 " + data.ignored + " 套設成不追了。");
+
+  clearTimeout(restockTimer);
+  if (busy || data.orders) {
+    restockTimer = setTimeout(async () => {
+      if (s.mask.hidden) return;
+      try { renderRestock(s, await restockCall()); } catch (e) {}
+    }, 5000);
+  }
+  // A book just came in: put it on the desk without waiting for a reload.
+  const latest = (data.results || []).find((r) => r.state === "done");
+  const mark = latest ? latest.id + latest.at : "";
+  if (mark && lastDone && mark !== lastDone) reloadDesk().catch(() => {});
+  lastDone = mark || lastDone;
+}
+
+/** Volumes of one series become one row: 達爾文事變 第 1–9 集. */
+function groupMissing(missing) {
+  const groups = new Map();
+  missing.forEach((m) => {
+    const key = m.series_id || m.series || (m.volume != null ? m.title.replace(/\s*[(（]?\s*0*\d+\s*[)）]?\s*完?\s*$/, "") : "id:" + m.id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  });
+  return [...groups.values()].map((items) => {
+    if (items.length === 1) return { title: items[0].title, items: items };
+    const vols = items.map((m) => m.volume).filter((v) => v != null).sort((a, b) => a - b);
+    const name = items[0].series || items[0].title.replace(/\s*[(（]?\s*0*\d+\s*[)）]?\s*完?\s*$/, "");
+    const span = vols.length ? (vols[0] === vols[vols.length - 1] ? vols[0] : vols[0] + "–" + vols[vols.length - 1]) : "";
+    return { title: name + (span ? " 第 " + span + " 集" : ""), items: items };
+  });
+}
+
+function bookRow(s, g) {
+  const row = el("div", "trash-row");
+  row.appendChild(el("b", "", g.title));
+  const todo = g.items.filter((m) => !m.ordered).map((m) => m.id);
+  if (!todo.length) {
+    row.appendChild(el("small", "", "排隊中"));
+  } else {
+    if (todo.length < g.items.length) row.appendChild(el("small", "", (g.items.length - todo.length) + " 本排隊中"));
+    const go = el("button", "chip", todo.length > 1 ? "進貨 " + todo.length + " 本" : "進貨");
+    go.type = "button";
+    go.addEventListener("click", () => act(s, { action: "order", ids: todo }, "排進去了：" + todo.length + " 本"));
+    row.appendChild(go);
+  }
+  return row;
+}
+
+async function act(s, body, said) {
+  try {
+    renderRestock(s, await restockCall(body));
+    toast(said);
+  } catch (e) {
+    toast(REFUSED[e && e.code] || "沒有成功，稍後再試");
+  }
+}
+
+async function openRestock() {
+  const s = sheet("restockSheet", "進貨");
+  sheetNote(s, "讀取中…");
+  try {
+    lastDone = "";
+    renderRestock(s, await restockCall());
+  } catch (e) {
+    s.body.textContent = "";
+    sheetNote(s, REFUSED[e && e.code] || "讀不到進貨資料，稍後再試");
+  }
+}
+
 function buildShelfTools(lib) {
   if (!canManage() || trashBtn) return;
   const host = document.getElementById("deskSkins").parentNode;
@@ -245,6 +436,18 @@ function buildShelfTools(lib) {
   face.className = "tag-apply-face";
   trashBtn.appendChild(face);
   trashBtn.addEventListener("click", () => { menuMask.hidden = true; openTrash(); });
+  if (typeof lib.restock === "number" && !restockBtn) {
+    restockBtn = document.createElement("button");
+    restockBtn.type = "button";
+    restockBtn.className = "tag-apply sheet-wide";
+    restockBtn.id = "restockBtn";
+    const rf = document.createElement("span");
+    rf.className = "tag-apply-face";
+    restockBtn.appendChild(rf);
+    restockBtn.addEventListener("click", () => { menuMask.hidden = true; openRestock(); });
+    host.appendChild(restockBtn);
+    paintRestock(lib.restock);
+  }
   host.appendChild(trashBtn);
   paintTrashCount(lib.trash || 0);
 }

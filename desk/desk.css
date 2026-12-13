@@ -565,3 +565,44 @@ body[data-skin="slate"] .plank { background: linear-gradient(180deg, #24272d 0%,
 .desk-choose[hidden] { display: none; }
 .desk-choose .chip { flex: none; }
 .choosing .bk { outline: 2px dashed rgba(255, 255, 255, 0.85); outline-offset: 2px; }
+
+/* ---- 進貨 ---- */
+.desk-face.has-alert::after {
+  content: "";
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #e5484d;
+}
+.desk-face { overflow: visible; }
+.desk-face img { border-radius: 50%; }
+.rs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: #3a3a3c;
+}
+.rs-list {
+  max-height: 58vh;
+  margin-top: 8px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+.rs-sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 14px 0 4px;
+}
+.rs-sec b { font-size: 15px; color: #1c1c1e; }
+.rs-sub { margin: 0 0 4px; font-size: 13px; color: #8e8e93; }
+.chip.ghost { background: transparent; color: #8e8e93; }
+a.chip { display: inline-flex; align-items: center; text-decoration: none; }
