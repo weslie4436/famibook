@@ -1,5 +1,5 @@
 /* 閱讀器：頁面跟著手指走；直放單頁、橫放雙頁；雙指放大。 */
-import * as api from "./api.js?v=8";
+import * as api from "./api.js?v=9";
 
 const PREFS = api.NS + ".reader.v2";
 const THEMES = [
@@ -201,8 +201,15 @@ export function createReader(opts) {
     return img;
   }
 
-  function renderPane(pane, index) {
+  /** Empty a pane AND stop its downloads: a flipped-past page must not keep hogging the line. */
+  function clearPane(pane) {
+    const imgs = Array.from(pane.querySelectorAll("img"));
     pane.textContent = "";
+    imgs.forEach((im) => { if (!im.complete) im.src = ""; });
+  }
+
+  function renderPane(pane, index) {
+    clearPane(pane);
     pane.dataset.index = String(index);
     const screen = screens[index];
     if (!screen) return;
@@ -258,16 +265,20 @@ export function createReader(opts) {
     afterTurn();
   }
 
+  let lookahead = [];
+
   function preload() {
     if (api.DEMO) return;
-    const step = book.rtl ? 1 : 1;
-    for (const d of [2 * step, 3 * step, -2 * step]) {
+    lookahead.forEach((im) => { if (!im.complete) im.src = ""; });
+    lookahead = [];
+    for (const d of [2, 3, -2]) {
       const screen = screens[si + d];
       if (!screen) continue;
       for (const li of screen.leaves) {
         const n = leaves[li].page;
         const im = new Image();
         im.src = api.pageUrl(book.id, n, book.pages[n][4]);
+        lookahead.push(im);
       }
     }
   }
@@ -683,7 +694,7 @@ export function createReader(opts) {
     const seq = ++loadSeq;
     flushSave();
     book = null;
-    panes.forEach((p) => { p.textContent = ""; });
+    panes.forEach(clearPane);
     wait.hidden = false;
     root.classList.add("opening");
     let manifest;
@@ -735,7 +746,7 @@ export function createReader(opts) {
     setMask.hidden = true;
     endMask.hidden = true;
     peek.hidden = true;
-    panes.forEach((p) => { p.textContent = ""; });
+    panes.forEach(clearPane);
     if (dropLift) { dropLift(); dropLift = null; }
     api.forgetBook(id);
     opts.onClose(id);

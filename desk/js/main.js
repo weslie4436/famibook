@@ -1,6 +1,6 @@
-import * as api from "./api.js?v=8";
+import * as api from "./api.js?v=9";
 import { createDesk } from "./desk.js?v=10";
-import { createReader, firstPageUrls } from "./reader.js?v=8";
+import { createReader, firstPageUrls } from "./reader.js?v=9";
 
 const G = api.gate;
 const SKIN = api.NS + ".desk.skin";

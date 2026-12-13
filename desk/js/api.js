@@ -95,15 +95,27 @@ export function demoLibrary(n) {
   return lib;
 }
 
-/** A busy home line sometimes drops a picture; ask again a few times before giving up. */
+/** A busy home line sometimes drops or stalls a picture; ask again a few times before giving up. */
 export function loadImage(img, src) {
   let tries = 0;
-  img.addEventListener("error", () => {
-    if (tries >= 4 || !img.isConnected) return;
+  let kick = 0;
+  const again = () => {
     tries += 1;
-    setTimeout(() => { img.src = src + "&try=" + tries; }, 600 * tries * tries);
+    img.src = src + "&try=" + tries;
+    arm();
+  };
+  const arm = () => {
+    clearTimeout(kick);
+    kick = setTimeout(() => { if (!img.complete && img.isConnected && tries < 4) again(); }, 12000);
+  };
+  img.addEventListener("error", () => {
+    clearTimeout(kick);
+    if (tries >= 4 || !img.isConnected) return;
+    setTimeout(() => { if (img.isConnected) again(); }, 600 * (tries + 1) * (tries + 1));
   });
+  img.addEventListener("load", () => clearTimeout(kick));
   img.src = src;
+  arm();
 }
 
 const bookAsk = new Map();
