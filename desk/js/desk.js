@@ -452,6 +452,8 @@ export function createDesk(opts) {
   /* ---------- 手指 ---------- */
 
   desk.addEventListener("pointerdown", (e) => {
+    // A first finger landing while an old press is still on the books means its release was lost.
+    if (ptr.id != null && e.isPrimary && performance.now() - ptr.t > 1500) { clearHold(); ptr.id = null; ptr.body = null; ptr.pan = false; }
     if (ptr.id != null || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (document.activeElement === findInput) findInput.blur();
     ptr.id = e.pointerId;
@@ -476,8 +478,13 @@ export function createDesk(opts) {
       holdTimer = setTimeout(() => {
         holdTimer = 0;
         if (ptr.id == null || ptr.moved || ptr.body !== b) return;
-        ptr.moved = true; // this press is spent: it neither opens nor drags the book
+        // This press is over as far as the desk goes. The menu opens under the finger and the phone
+        // may never report the release to the desk; waiting for it left the desk deaf to every later touch.
+        const spent = ptr.id;
+        ptr.id = null;
         ptr.body = null;
+        ptr.pan = false;
+        try { desk.releasePointerCapture(spent); } catch (err) {}
         opts.onHold(b.item, b.el);
       }, HOLD_MS);
     }

@@ -1,5 +1,5 @@
 import * as api from "./api.js?v=8";
-import { createDesk } from "./desk.js?v=9";
+import { createDesk } from "./desk.js?v=10";
 import { createReader, firstPageUrls } from "./reader.js?v=8";
 
 const G = api.gate;
@@ -162,7 +162,7 @@ function startJoin(item) {
     joinBar = document.createElement("div");
     joinBar.className = "desk-choose";
     const text = document.createElement("span");
-    text.textContent = "點一下要併在一起的那本";
+    text.textContent = "點要併在一起的那本";
     const stop = document.createElement("button");
     stop.type = "button";
     stop.className = "chip";
