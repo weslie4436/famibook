@@ -21,6 +21,16 @@ export function percent(book) {
   return clamp(Math.round(((book.p[0] + 1) / total) * 100), 1, 100) + "%";
 }
 
+// "New" = arrived within a week and not opened yet.
+const NEW_SECONDS = 7 * 24 * 3600;
+export const SORTS = [
+  { id: "new", name: "新到舊" },
+  { id: "old", name: "舊到新" },
+  { id: "name", name: "書名" },
+  { id: "read", name: "最近看的" },
+];
+const SORT_KEY = api.NS + ".desk.sort";
+
 export function createDesk(opts) {
   const desk = document.getElementById("desk");
   const table = document.getElementById("table");
@@ -49,6 +59,53 @@ export function createDesk(opts) {
   let pushTimer = 0;
   let finding = "";
   let fanFor = null;
+  let sort = "new";       // how the shelves are ordered
+  try { const s = localStorage.getItem(SORT_KEY); if (SORTS.some((x) => x.id === s)) sort = s; } catch (e) {}
+
+  const isNew = (id) => {
+    const b = lib.books[id];
+    return !!(b && b.a && !b.p && Date.now() / 1000 - b.a < NEW_SECONDS);
+  };
+
+  function paintNew(el, ids) {
+    const on = ids.some(isNew);
+    let flag = el.querySelector(".bk-new");
+    if (!on) { if (flag) flag.remove(); return; }
+    if (!flag) {
+      flag = document.createElement("span");
+      flag.className = "bk-new";
+      flag.textContent = "新";
+      el.appendChild(flag);
+    }
+  }
+
+  /** Newest of the volumes behind a cover: when it arrived (field "a") or was last read (p[2]). */
+  const latest = (b, pick) => Math.max.apply(null, idsOf(b.item).map((id) => pick(lib.books[id] || {}) || 0));
+
+  function shelfOrder() {
+    const byTop = (a, b) => a.order - b.order;   // the library's own order: newest first
+    const added = (b) => latest(b, (x) => x.a);
+    const read = (b) => latest(b, (x) => x.p && x.p[2]);
+    const compare = {
+      new: (a, b) => added(b) - added(a) || byTop(a, b),
+      old: (a, b) => added(a) - added(b) || byTop(b, a),
+      name: (a, b) => String(a.item.title).localeCompare(String(b.item.title), "zh-Hant", { numeric: true }),
+      read: (a, b) => read(b) - read(a) || added(b) - added(a) || byTop(a, b),
+    }[sort];
+    return bodies.slice().sort(compare);
+  }
+
+  function setSort(next) {
+    sort = next;
+    try { localStorage.setItem(SORT_KEY, sort); } catch (e) {}
+    if (!bodies.length) return;
+    if (mode !== "tidy") setMode("tidy");   // an order only shows on the shelves
+    else { layoutTidy(); saveSoon(); }
+    cam = 0;
+    camV = 0;
+    wake();
+  }
+
   let prep = {};          // book id -> percent, for new arrivals still being made ready
 
   /** Percent of the least ready volume behind this cover, or null when it can all be opened. */
@@ -190,6 +247,7 @@ export function createDesk(opts) {
     const [left, right] = tagsFor(b.item);
     addTag(b.el, left, false);
     addTag(b.el, right, true);
+    paintNew(b.el, idsOf(b.item));
   }
 
   function demoPaint(el, index) {
@@ -279,7 +337,7 @@ export function createDesk(opts) {
 
   function layoutTidy() {
     const g = tidyGrid();
-    const list = bodies.slice().sort((a, b) => a.order - b.order);
+    const list = shelfOrder();
     const rows = Math.ceil(list.length / g.cols);
     setTableHeight(g.top + rows * g.rowH + 110);
     list.forEach((b, i) => {
@@ -688,6 +746,7 @@ export function createDesk(opts) {
       addTag(cell, percent(book), true);
       cell.dataset.id = id;
       paintPrep(cell, [id]);
+      paintNew(cell, [id]);
       if (id === upNext) {
         upCell = cell;
         const flag = document.createElement("span");
@@ -832,5 +891,5 @@ export function createDesk(opts) {
     if (choosing) closeFan();
   }
 
-  return { setPrep: setPrep, prep: (id) => (prep[id] != null ? prep[id] : null), setPersonal: (on) => { if (bodies.length && (mode === "mess") !== !!on) setMode(on ? "mess" : "tidy"); }, load: load, refresh: refresh, lift: lift, closeFan: closeFan, choose: choose, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
+  return { setSort: setSort, sort: () => sort, setPrep: setPrep, prep: (id) => (prep[id] != null ? prep[id] : null), setPersonal: (on) => { if (bodies.length && (mode === "mess") !== !!on) setMode(on ? "mess" : "tidy"); }, load: load, refresh: refresh, lift: lift, closeFan: closeFan, choose: choose, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
 }

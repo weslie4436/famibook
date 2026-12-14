@@ -623,3 +623,24 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .bk-prep b { display: block; margin-bottom: 4px; color: #fff; font-size: 13px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); }
 .bk-prep i { display: block; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.35); overflow: hidden; }
 .bk-prep s { display: block; height: 100%; border-radius: 3px; background: #34c759; text-decoration: none; transition: width 0.4s; }
+
+/* 新到書的紅標，打開過就消失 */
+.bk-new {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  z-index: 4;
+  min-width: 24px;
+  padding: 2px 6px;
+  border-radius: 12px;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.sort-row { display: flex; gap: 4px; margin: 0 0 12px; padding: 3px; border-radius: 12px; background: rgba(120, 120, 128, 0.16); }
+.sort-row button { flex: 1 1 0; min-height: 36px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-size: 14px; color: #1c1c1e; }
+.sort-row button.is-on { background: #fff; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }

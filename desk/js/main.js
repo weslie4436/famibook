@@ -1,5 +1,5 @@
 import * as api from "./api.js?v=10";
-import { createDesk } from "./desk.js?v=12";
+import { createDesk, SORTS } from "./desk.js?v=13";
 import { createReader, firstPageUrls } from "./reader.js?v=10";
 
 const G = api.gate;
@@ -592,6 +592,26 @@ function buildMenu(lib) {
     personal = row.querySelector("input");
     personal.addEventListener("change", () => desk.setPersonal(personal.checked));
   }
+  if (!document.getElementById("deskSort")) {
+    const label = document.createElement("p");
+    label.className = "sheet-label";
+    label.textContent = "排序";
+    const row = document.createElement("div");
+    row.className = "sort-row";
+    row.id = "deskSort";
+    SORTS.forEach((s) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.id = s.id;
+      b.textContent = s.name;
+      b.addEventListener("click", () => { desk.setSort(s.id); menuMask.hidden = true; });
+      row.appendChild(b);
+    });
+    const after = personal.closest("label");
+    after.parentNode.insertBefore(label, after.nextSibling);
+    after.parentNode.insertBefore(row, label.nextSibling);
+  }
+  faceBtn.addEventListener("click", () => { document.querySelectorAll("#deskSort button").forEach((b) => b.classList.toggle("is-on", desk.state().mode === "tidy" && b.dataset.id === desk.sort())); });
   faceBtn.addEventListener("click", () => { personal.checked = desk.state().mode === "mess"; menuMask.hidden = false; });
   document.getElementById("menuClose").addEventListener("click", () => { menuMask.hidden = true; });
   menuMask.addEventListener("click", (e) => { if (e.target === menuMask) menuMask.hidden = true; });
