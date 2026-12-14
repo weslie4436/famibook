@@ -1,5 +1,5 @@
 import * as api from "./api.js?v=10";
-import { createDesk } from "./desk.js?v=11";
+import { createDesk } from "./desk.js?v=12";
 import { createReader, firstPageUrls } from "./reader.js?v=10";
 
 const G = api.gate;
@@ -44,6 +44,8 @@ const desk = createDesk({
   onHold(item) { openBookSheet(item); },
   onPress(bookId) { api.prefetchBook(bookId, firstPageUrls); },
   onOpen(bookId, fromEl) {
+    const pct = desk.prep(bookId);
+    if (pct != null) { toast("這本還在準備中（" + pct + "%），好了封面的進度條會消失"); return; }
     const drop = desk.lift(fromEl);
     reader.show(bookId, drop);
   },
@@ -55,11 +57,34 @@ reader = createReader({
     try {
       const lib = await api.get("/v2/library");
       desk.refresh(lib);
+      trackPrep(lib);
       paintTrashCount(lib.trash || 0);
       if (typeof lib.restock === "number") paintRestock(lib.restock);
     } catch (e) {}
   },
 });
+
+/* ---------- 新書準備中：封面上的進度條 ---------- */
+
+let prepTimer = 0;
+function trackPrep(lib) {
+  if (api.DEMO || prepTimer || !Object.values(lib.books).some((b) => b.prep != null)) return;
+  const tick = async () => {
+    prepTimer = 0;
+    let left = true;
+    if (document.visibilityState !== "hidden") {
+      try {
+        const data = await api.get("/v2/prep");
+        desk.setPrep(data.books);
+        left = Object.keys(data.books).length > 0;
+      } catch (e) {
+        if (e && e.status === 404) return;
+      }
+    }
+    if (left) prepTimer = setTimeout(tick, 2500);
+  };
+  prepTimer = setTimeout(tick, 1500);
+}
 
 /* ---------- 整理書櫃（館主）：長按一本書 ---------- */
 
@@ -128,6 +153,7 @@ function sheetNote(s, text) {
 async function reloadDesk() {
   const lib = await api.get("/v2/library", { fresh: 1 });
   desk.refresh(lib);
+  trackPrep(lib);
   paintTrashCount(lib.trash || 0);
   if (typeof lib.restock === "number") paintRestock(lib.restock);
 }
@@ -245,6 +271,12 @@ async function openTrash() {
 let restockBtn = null;
 let restockTimer = 0;
 let lastDone = "";
+let awaiting = null;   // { at: the bookcase reading we had, until: give up time } while a fresh one is on its way
+const BOUGHT = api.NS + ".restock.bought";
+const BOUGHT_KEEP_MS = 30 * 60 * 1000;
+
+/** Which reading of the bookcase this is; older servers only know when a whole check ended. */
+const shelfMark = (data) => data.shelf_at || data.checked_at || "";
 
 function paintRestock(n) {
   if (restockBtn) restockBtn.querySelector(".tag-apply-face").textContent = "進貨" + (n ? "（" + n + "）" : "");
@@ -281,10 +313,14 @@ async function restockCall(body) {
 function renderRestock(s, data) {
   s.body.textContent = "";
   const run = data.running || { state: "idle" };
+  if (awaiting && (shelfMark(data) !== awaiting.at || run.state === "signed_out" || run.state === "error" || Date.now() > awaiting.until)) {
+    if (shelfMark(data) !== awaiting.at) shelfArrived(data);
+    awaiting = null;
+  }
   const busy = run.state === "checking" || run.state === "capturing";
   const head = el("div", "rs-head");
-  head.appendChild(el("span", "", busy ? RUN_TEXT[run.state](run) : "上次對帳 " + stamp(data.checked_at)));
-  if (!busy) {
+  head.appendChild(el("span", "", awaiting ? "正在看你的 BookWalker 書櫃…" : busy ? RUN_TEXT[run.state](run) : "上次對帳 " + stamp(data.checked_at)));
+  if (!busy && !awaiting) {
     const again = el("button", "chip", "現在對帳");
     again.type = "button";
     again.addEventListener("click", () => act(s, { action: "check" }, "開始對帳，約兩三分鐘"));
@@ -331,6 +367,7 @@ function renderRestock(s, data) {
       buy.href = it.url;
       buy.target = "_blank";
       buy.rel = "noopener";
+      buy.addEventListener("click", () => { try { localStorage.setItem(BOUGHT, String(Date.now())); } catch (e) {} });
       row.appendChild(buy);
       list.appendChild(row);
     });
@@ -358,7 +395,8 @@ function renderRestock(s, data) {
   if (data.ignored) sheetNote(s, "有 " + data.ignored + " 套設成不追了。");
 
   clearTimeout(restockTimer);
-  if (busy || data.orders) {
+  if (data.orders) watchOrders();
+  if (busy || data.orders || awaiting) {
     restockTimer = setTimeout(async () => {
       if (s.mask.hidden) return;
       try { renderRestock(s, await restockCall()); } catch (e) {}
@@ -369,6 +407,62 @@ function renderRestock(s, data) {
   const mark = latest ? latest.id + latest.at : "";
   if (mark && lastDone && mark !== lastDone) reloadDesk().catch(() => {});
   lastDone = mark || lastDone;
+}
+
+function shelfArrived(data) {
+  const fresh = data.missing.filter((m) => !m.tossed && !m.ordered).length;
+  if (fresh) {
+    try { localStorage.removeItem(BOUGHT); } catch (e) {}
+    toast("找到 " + fresh + " 本還沒進書庫，按「進貨」就好");
+  } else {
+    toast("書櫃裡還沒看到新買的書");
+  }
+}
+
+/** Back from the store: read the bookcase without being asked. */
+let askedAt = 0;
+async function checkAfterBuying() {
+  if (awaiting && Date.now() > awaiting.until) awaiting = null; // the sheet was closed before the answer came
+  if (!canManage() || !restockBtn || awaiting || document.visibilityState === "hidden") return;
+  let bought = 0;
+  try { bought = Number(localStorage.getItem(BOUGHT) || 0); } catch (e) {}
+  if (!bought || Date.now() - bought > BOUGHT_KEEP_MS || Date.now() - askedAt < 30000) return;
+  askedAt = Date.now();
+  const open = document.getElementById("restockSheet");
+  const s = open && !open.hidden ? { mask: open, body: open.querySelector(".sheet-body"), close() { open.hidden = true; } } : sheet("restockSheet", "進貨");
+  try {
+    const before = await restockCall();
+    awaiting = { at: shelfMark(before), until: Date.now() + 4 * 60 * 1000 };
+    renderRestock(s, await restockCall({ action: "check" }));
+  } catch (e) {
+    awaiting = null;
+    askedAt = 0;
+  }
+}
+
+/** Books on order land on the desk by themselves, whether or not the sheet is open. */
+let orderTimer = 0;
+function watchOrders() {
+  if (orderTimer) return;
+  let seen = null;
+  const tick = async () => {
+    try {
+      const data = await restockCall();
+      const latest = (data.results || []).find((r) => r.state === "done");
+      const mark = latest ? latest.id + latest.at : "";
+      if (seen !== null && mark !== seen) await reloadDesk();
+      seen = mark;
+      if (!data.orders) { orderTimer = 0; return; }
+    } catch (e) {}
+    orderTimer = setTimeout(tick, 8000);
+  };
+  orderTimer = setTimeout(tick, 0);
+}
+
+function comeBack() {
+  if (document.visibilityState === "hidden" || !me || api.DEMO) return;
+  checkAfterBuying();
+  reloadDesk().catch(() => {});   // no need to restart the app to see what arrived
 }
 
 /** Volumes of one series become one row: 達爾文事變 第 1–9 集. */
@@ -485,35 +579,24 @@ function buildMenu(lib) {
     });
     box.appendChild(b);
   });
-  // Arranging and re-tossing are occasional: they live in this sheet, not on the desk bar.
-  const acts = [document.getElementById("modeBtn"), document.getElementById("tossBtn")].filter(Boolean);
-  if (acts.length && !document.getElementById("deskActs")) {
-    const label = document.createElement("p");
-    label.className = "sheet-label";
-    label.textContent = "擺法";
-    const row = document.createElement("div");
-    row.className = "desk-acts";
-    row.id = "deskActs";
-    acts.forEach((b) => {
-      row.appendChild(b);
-      b.addEventListener("click", () => { menuMask.hidden = true; });
-    });
-    box.parentNode.appendChild(label);
-    box.parentNode.appendChild(row);
+  // One switch instead of two buttons. On = books lie where you threw them; off = lined up on the shelves.
+  // Re-tossing stays as a long press on bare wood. The old buttons are taken out here, not in the page,
+  // so a shell cached on a phone changes too.
+  ["modeBtn", "tossBtn"].forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
+  let personal = document.getElementById("deskPersonal");
+  if (!personal) {
+    const row = document.createElement("label");
+    row.className = "ask-skip";
+    row.innerHTML = '<span>個性化</span><input id="deskPersonal" type="checkbox" role="switch"/><span class="ask-sw"></span>';
+    box.parentNode.insertBefore(row, box.nextSibling);
+    personal = row.querySelector("input");
+    personal.addEventListener("change", () => desk.setPersonal(personal.checked));
   }
-  faceBtn.addEventListener("click", () => { menuMask.hidden = false; });
+  faceBtn.addEventListener("click", () => { personal.checked = desk.state().mode === "mess"; menuMask.hidden = false; });
   document.getElementById("menuClose").addEventListener("click", () => { menuMask.hidden = true; });
   menuMask.addEventListener("click", (e) => { if (e.target === menuMask) menuMask.hidden = true; });
-  const oldShelf = document.getElementById("oldShelfBtn");
-  if (!oldShelf) {
-    // this product has no older shelf to go back to
-  } else if (window.DESK_OLD_SHELF) {
-    oldShelf.addEventListener("click", () => {
-      location.href = window.DESK_OLD_SHELF + (api.key ? "?k=" + encodeURIComponent(api.key) + "#k=" + encodeURIComponent(api.key) : "");
-    });
-  } else {
-    oldShelf.hidden = true;
-  }
+  const oldShelf = document.getElementById("oldShelfBtn"); // cached shells still carry it
+  if (oldShelf) oldShelf.remove();
 }
 
 async function boot() {
@@ -552,10 +635,14 @@ async function boot() {
   buildShelfTools(lib);
   applySkin(document.body.dataset.skin);
   desk.load(lib);
+  trackPrep(lib);
   renderRoomLinks();
   wait.hidden = true;
   bar.hidden = false;
   faceBtn.hidden = false;
+  document.addEventListener("visibilitychange", comeBack);
+  window.addEventListener("pageshow", (e) => { if (e.persisted) comeBack(); });
+  checkAfterBuying();   // the phone may have reloaded the page while the owner was at the store
   if (!lib.top.length) {
     waitText.textContent = "書櫃還是空的";
     wait.hidden = false;

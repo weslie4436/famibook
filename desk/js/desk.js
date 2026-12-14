@@ -49,6 +49,41 @@ export function createDesk(opts) {
   let pushTimer = 0;
   let finding = "";
   let fanFor = null;
+  let prep = {};          // book id -> percent, for new arrivals still being made ready
+
+  /** Percent of the least ready volume behind this cover, or null when it can all be opened. */
+  function prepOf(ids) {
+    const left = ids.filter((id) => prep[id] != null).map((id) => prep[id]);
+    return left.length ? Math.min.apply(null, left) : null;
+  }
+
+  function paintPrep(el, ids) {
+    const pct = prepOf(ids);
+    let box = el.querySelector(".bk-prep");
+    el.classList.toggle("is-prep", pct != null);
+    if (pct == null) { if (box) box.remove(); return; }
+    if (!box) {
+      box = document.createElement("span");
+      box.className = "bk-prep";
+      box.innerHTML = "<b></b><i><s></s></i>";
+      el.appendChild(box);
+    }
+    box.querySelector("b").textContent = pct + "%";
+    box.querySelector("s").style.width = Math.max(3, pct) + "%";
+  }
+
+  const idsOf = (item) => (item.series ? item.vols : [item.id]);
+
+  function setPrep(map) {
+    prep = map || {};
+    for (const b of bodies) paintPrep(b.el, idsOf(b.item));
+    for (const cell of fanGrid.children) paintPrep(cell, [cell.dataset.id]);
+  }
+
+  function readPrep(library) {
+    prep = {};
+    for (const id in library.books) if (library.books[id].prep != null) prep[id] = library.books[id].prep;
+  }
 
   const ptr = { id: null, body: null, pan: false, x: 0, y: 0, vx: 0, vy: 0, t: 0, sx: 0, sy: 0, st: 0, moved: false, gx: 0, gy: 0 };
 
@@ -191,6 +226,7 @@ export function createDesk(opts) {
     };
     el.__body = b;
     paintTags(b);
+    paintPrep(el, idsOf(item));
     table.appendChild(el);
     return b;
   }
@@ -650,6 +686,8 @@ export function createDesk(opts) {
       }
       addTag(cell, book.v != null ? String(book.v) : "", false);
       addTag(cell, percent(book), true);
+      cell.dataset.id = id;
+      paintPrep(cell, [id]);
       if (id === upNext) {
         upCell = cell;
         const flag = document.createElement("span");
@@ -741,6 +779,7 @@ export function createDesk(opts) {
 
   function load(library) {
     lib = library;
+    readPrep(library);
     measure();
     const local = loadLocal();
     const remote = lib.desk && lib.desk.pos ? { at: Number(lib.desk_at || 0), mode: lib.desk.mode === "tidy" ? "tidy" : "mess", pos: lib.desk.pos } : null;
@@ -756,6 +795,7 @@ export function createDesk(opts) {
   /** New numbers after reading; books that arrived since last time drop onto the part of the desk in view. */
   function refresh(library) {
     lib = library;
+    readPrep(library);
     const have = new Map(bodies.map((b) => [b.id, b]));
     const fresh = [];
     lib.top.forEach((id, index) => {
@@ -764,6 +804,7 @@ export function createDesk(opts) {
         b.item = itemOf(id);
         b.order = index;
         paintTags(b);
+        paintPrep(b.el, idsOf(b.item));
         have.delete(String(id));
       } else {
         const nb = makeBody(id, index);
@@ -791,5 +832,5 @@ export function createDesk(opts) {
     if (choosing) closeFan();
   }
 
-  return { load: load, refresh: refresh, lift: lift, closeFan: closeFan, choose: choose, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
+  return { setPrep: setPrep, prep: (id) => (prep[id] != null ? prep[id] : null), setPersonal: (on) => { if (bodies.length && (mode === "mess") !== !!on) setMode(on ? "mess" : "tidy"); }, load: load, refresh: refresh, lift: lift, closeFan: closeFan, choose: choose, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
 }

@@ -606,3 +606,20 @@ body[data-skin="slate"] .plank { background: linear-gradient(180deg, #24272d 0%,
 .rs-sub { margin: 0 0 4px; font-size: 13px; color: #8e8e93; }
 .chip.ghost { background: transparent; color: #8e8e93; }
 a.chip { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* 新書還在做手機用頁圖：封面壓暗、底部進度條 */
+.bk.is-prep img,
+.fan-bk.is-prep img { filter: brightness(0.5) saturate(0.6); }
+.bk-prep {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 24px;
+  z-index: 3;
+  display: block;
+  text-align: center;
+  pointer-events: none;
+}
+.bk-prep b { display: block; margin-bottom: 4px; color: #fff; font-size: 13px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); }
+.bk-prep i { display: block; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.35); overflow: hidden; }
+.bk-prep s { display: block; height: 100%; border-radius: 3px; background: #34c759; text-decoration: none; transition: width 0.4s; }
