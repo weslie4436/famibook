@@ -115,9 +115,11 @@ export function createDesk(opts) {
   }
 
   function paintPrep(el, ids) {
-    const pct = prepOf(ids);
+    // A stack shows how far the whole stack is: its finished volumes open meanwhile, so it is not dimmed.
+    const pct = prepOf(ids) == null ? null
+      : Math.floor(ids.reduce((sum, id) => sum + (prep[id] != null ? prep[id] : 100), 0) / ids.length);
     let box = el.querySelector(".bk-prep");
-    el.classList.toggle("is-prep", pct != null);
+    el.classList.toggle("is-prep", pct != null && ids.length === 1);
     if (pct == null) { if (box) box.remove(); return; }
     if (!box) {
       box = document.createElement("span");
