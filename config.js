@@ -1,1 +1,1 @@
-window.VAULT_ORIGIN = "https://app-explained-corrected-pulling.trycloudflare.com";
+window.VAULT_ORIGIN = "https://dip-surprised-journalist-conference.trycloudflare.com";
