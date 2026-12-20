@@ -1,1 +1,1 @@
-window.VAULT_ORIGIN = "https://notification-movement-flex-driving.trycloudflare.com";
+window.VAULT_ORIGIN = "https://construct-admissions-primary-much.trycloudflare.com";
