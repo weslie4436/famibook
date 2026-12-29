@@ -1,5 +1,7 @@
 /* 書桌：書可以亂丟在桌上，也可以排回書櫃。 */
-import * as api from "./api.js?v=10";
+import * as api from "./api.js?v=11";
+import { liftBook, shutBook } from "./book3d.js?v=1";
+import { createCarousel } from "./carousel.js?v=1";
 
 const STORE = api.NS + ".desk.v2";
 const FRICTION = 3.0;
@@ -30,6 +32,7 @@ export const SORTS = [
   { id: "read", name: "最近看的" },
 ];
 const SORT_KEY = api.NS + ".desk.sort";
+const VIEW_KEY = api.NS + ".fan.view";     // how a stack opens: "one" book at a time, or "all" laid out
 
 export function createDesk(opts) {
   const desk = document.getElementById("desk");
@@ -135,6 +138,7 @@ export function createDesk(opts) {
 
   function setPrep(map) {
     prep = map || {};
+    walk.refresh();
     for (const b of bodies) paintPrep(b.el, idsOf(b.item));
     for (const cell of fanGrid.children) paintPrep(cell, [cell.dataset.id]);
   }
@@ -231,7 +235,7 @@ export function createDesk(opts) {
   }
 
   function coverFor(item) {
-    if (api.DEMO) return "";
+    if (api.DEMO) return api.demoCover(item.series ? item.vols[0] : item.id);
     const first = item.series ? lib.books[item.vols[0]] : lib.books[item.id];
     return api.coverUrl(item.id, first ? first.cr : 0);
   }
@@ -668,31 +672,71 @@ export function createDesk(opts) {
     else opts.onOpen(b.id, b.el);
   }
 
-  /** The cover rises from where it lay to fill the screen; returns a function that lets it go. */
-  function lift(fromEl) {
-    const box = fromEl.getBoundingClientRect();
-    const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
-    const img = fromEl.querySelector("img");
-    const n = document.createElement(img ? "img" : "div");
-    n.className = "lift";
-    if (img) n.src = img.currentSrc || img.src;
-    else n.style.background = fromEl.style.background || "#e9e4d8";
-    n.style.width = bw + "px";
-    n.style.height = bh + "px";
-    n.style.left = (cx - bw / 2) + "px";
-    n.style.top = (cy - bh / 2) + "px";
-    document.body.appendChild(n);
-    const scale = Math.min((window.innerHeight * 0.7) / bh, (window.innerWidth * 0.86) / bw);
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      n.style.transform = "translate(" + (window.innerWidth / 2 - cx) + "px," + (window.innerHeight / 2 - cy) + "px) scale(" + scale.toFixed(3) + ")";
-    }));
-    let gone = false;
-    return function drop() {
-      if (gone) return;
-      gone = true;
-      n.style.opacity = "0";
-      setTimeout(() => n.remove(), 450);
+  /** Manga is bound on the right. A library that does not say so at all: series are taken to be manga. */
+  let tellsSide = false;
+  const isRtl = (id) => (tellsSide ? !!lib.books[id].rtl : !!seriesOf(id));
+  const seriesOf = (id) => Object.keys(lib.series).find((sid) => lib.series[sid].vols.indexOf(id) >= 0) || "";
+
+  function infoOf(id) {
+    const book = lib.books[id] || {};
+    const sid = seriesOf(id);
+    const at = sid ? lib.series[sid].vols.indexOf(id) : 0;
+    return {
+      title: book.t || "", vol: book.v, pages: book.n, rtl: isRtl(id),
+      cover: api.DEMO ? api.demoCover(id) : fanCover(id),
+      sharp: api.DEMO ? "" : api.coverUrl(id, book.cr || 0, 480),
+      paint: "hsl(" + HUES[at % HUES.length] + " 40% 38%)",
     };
+  }
+
+  const fromMiddle = (x, y) => ({ x: x - window.innerWidth / 2, y: y - window.innerHeight / 2, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1 });
+
+  /** Where a cover lies on the screen, in the terms book3d uses. */
+  function spotOf(el) {
+    const box = el.getBoundingClientRect();
+    const b = el.__body;
+    const pose = fromMiddle(box.left + box.width / 2, box.top + box.height / 2);
+    if (b) pose.rz = (b.r * 180) / Math.PI;
+    return { pose: pose, w: b ? bw : el.offsetWidth, h: b ? bh : el.offsetHeight };
+  }
+
+  /** Pick this book up from wherever it was tapped; the reader opens it once its first page is here. */
+  function lift(id, fromEl) {
+    if (walk.isOpen() && walk.current() === id) {
+      const held = liftBook(infoOf(id), walk.pose());
+      walk.lend(true);
+      return held;
+    }
+    const info = infoOf(id);
+    const img = fromEl && fromEl.querySelector("img");
+    if (img && img.complete && img.naturalWidth) info.cover = img.currentSrc || img.src;   // already on the phone
+    return liftBook(info, spotOf(fromEl));
+  }
+
+  /** The next volume comes in from the side it is waiting on. */
+  function liftNext(id) {
+    if (!lib.books[id]) return null;
+    const pose = fromMiddle(window.innerWidth * 1.2, window.innerHeight * 0.46);
+    pose.rz = 9;
+    return liftBook(infoOf(id), { pose: pose, w: bw * 1.4, h: bh * 1.4 });
+  }
+
+  /** The reader is done with this book: close it and put it back where it is kept. */
+  function putBack(id, shot) {
+    if (!lib.books[id]) { walk.lend(false); return; }
+    let home = null;
+    if (walk.isOpen()) {
+      walk.stand(id);
+      if (walk.current() === id) home = walk.pose();
+      walk.lend(!!home && !!shot);
+    } else if (!fan.hidden) {
+      const cell = Array.from(fanGrid.children).find((c) => c.dataset.id === id);
+      if (cell) home = spotOf(cell);
+    } else {
+      const b = bodies.find((x) => idsOf(x.item).indexOf(id) >= 0);
+      if (b && b.y - cam > -bh && b.y - cam < Hv + bh) home = spotOf(b.el);
+    }
+    shutBook(infoOf(id), shot, home, () => walk.lend(false));
   }
 
   /* ---------- 一疊攤開 ---------- */
@@ -720,11 +764,106 @@ export function createDesk(opts) {
     api.covers.add([].concat(...sids.map((sid) => lib.series[sid].vols.map(fanCover))));
   }
 
-  function openFan(b) {
+  let view = "one";
+  try { if (localStorage.getItem(VIEW_KEY) === "all") view = "all"; } catch (e) {}
+
+  /** Built here, not in the page: a shell cached on a phone gets it too. */
+  const fanSub = document.createElement("small");
+  const viewBtn = document.createElement("button");
+  viewBtn.type = "button";
+  viewBtn.className = "ins-icon desk-view";
+  viewBtn.innerHTML = '<span class="ins-ring"></span><span class="ins-face"></span>';
+  fan.appendChild(viewBtn);
+  const VIEW_ICON = {
+    all: '<rect x="4.5" y="4" width="6" height="7.2" rx="1"/><rect x="13.5" y="4" width="6" height="7.2" rx="1"/><rect x="4.5" y="13.2" width="6" height="7.2" rx="1"/><rect x="13.5" y="13.2" width="6" height="7.2" rx="1"/>',
+    one: '<rect x="7.5" y="4" width="9" height="16" rx="1.2"/><path d="M4.2 7v10M19.8 7v10"/>',
+  };
+
+  function setTitle(name, sub) {
+    fanTitle.textContent = name || "";
+    fanSub.textContent = sub || "";
+    fanTitle.appendChild(fanSub);
+  }
+
+  function paintView() {
+    const other = view === "one" ? "all" : "one";
+    viewBtn.querySelector(".ins-face").innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">' + VIEW_ICON[other] + "</svg>";
+    const say = other === "all" ? "全部攤開" : "一本一本看";
+    viewBtn.setAttribute("aria-label", say);
+    viewBtn.title = say;
+    viewBtn.hidden = !fanFor || fanFor.item.vols.length < 2;
+  }
+
+  viewBtn.addEventListener("click", () => {
+    if (!fanFor) return;
+    const at = view === "one" ? walk.current() : "";
+    view = view === "one" ? "all" : "one";
+    try { localStorage.setItem(VIEW_KEY, view); } catch (e) {}
+    openFan(fanFor, at);
+  });
+
+  const walk = createCarousel(fan, {
+    info: infoOf,
+    load: (img, src) => api.loadImage(img, src),
+    title(id) {
+      const vols = fanFor ? fanFor.item.vols : [id];
+      const done = vols.filter((v) => lib.books[v].p && lib.books[v].p[1]).length;
+      setTitle(lib.books[id].t, "共 " + vols.length + " 本" + (done ? "・看完 " + done + " 本" : ""));
+    },
+    label(id) {
+      if (prep[id] != null) return { big: prep[id] + "%", small: "還在準備中" };
+      const book = lib.books[id];
+      if (!book.p) return { big: "還沒看", small: book.n ? "共 " + book.n + " 頁" : "" };
+      return book.p[1] ? { big: "已閱讀", small: "可以再看一次" } : { big: percent(book), small: "閱讀進度" };
+    },
+    paintMark(el, id) {
+      paintNew(el, [id]);
+      const up = fanFor && nextUp(fanFor.item.vols) === id;
+      let flag = el.querySelector(".fan-flag");
+      if (!up) { if (flag) flag.remove(); return; }
+      if (flag) return;
+      flag = document.createElement("span");
+      flag.className = "fan-flag";
+      flag.textContent = "接著看";
+      el.appendChild(flag);
+    },
+    open: (id) => opts.onOpen(id, null),
+    settle: (id) => { if (opts.onPress && prep[id] == null) opts.onPress(id); },
+    hold(id) { if (canHold() && fanFor) opts.onHold({ id: id, series: false, title: lib.books[id].t, vols: null, stack: fanFor.item }, null); },
+    close: () => closeFan(),
+  });
+
+  /** Where the stack lies now, for the books to come out of and go back into. */
+  function stackSpot(b) {
+    const s = spotOf(b.el);
+    return { x: s.pose.x, y: s.pose.y, w: s.w, rz: s.pose.rz };
+  }
+
+  /** at: the volume to stand on; without it, the one to read next. Refreshing an open stack stays put. */
+  function openFan(b, at) {
+    const again = !fan.hidden && fanFor === b && fan.classList.contains("open");
+    const stand = at || (again && walk.isOpen() ? walk.current() : "");
     fanFor = b;
+    fan.classList.toggle("one", view === "one");
+    paintView();
+    if (view === "one") {
+      fanGrid.textContent = "";
+      fan.hidden = false;
+      fan.classList.add("open");
+      const vols = b.item.vols;
+      if (again && !at && walk.holds(vols)) { walk.refresh(); return; }
+      const id = vols.indexOf(stand) >= 0 ? stand : nextUp(vols) || vols[0];
+      walk.open(vols, vols.indexOf(id), again ? null : stackSpot(b));
+      return;
+    }
+    walk.hide();
+    openGrid(b);
+  }
+
+  function openGrid(b) {
     const box = b.el.getBoundingClientRect();
     const ox = box.left + box.width / 2, oy = box.top + box.height / 2;
-    fanTitle.textContent = b.item.title || "";
+    setTitle(b.item.title);
     fanGrid.textContent = "";
     fan.hidden = false;
     fan.classList.remove("open");
@@ -735,15 +874,11 @@ export function createDesk(opts) {
       const cell = document.createElement("button");
       cell.type = "button";
       cell.className = "fan-bk" + (id === upNext ? " up-next" : "");
-      if (api.DEMO) {
-        demoPaint(cell, i);
-      } else {
-        const img = document.createElement("img");
-        img.alt = "";
-        img.fetchPriority = i < 12 ? "high" : "low";
-        api.loadImage(img, fanCover(id));
-        cell.appendChild(img);
-      }
+      const img = document.createElement("img");
+      img.alt = "";
+      img.fetchPriority = i < 12 ? "high" : "low";
+      api.loadImage(img, api.DEMO ? api.demoCover(id) : fanCover(id));
+      cell.appendChild(img);
       addTag(cell, book.v != null ? String(book.v) : "", false);
       addTag(cell, percent(book), true);
       cell.dataset.id = id;
@@ -794,8 +929,14 @@ export function createDesk(opts) {
   }
 
   function closeFan() {
+    if (fan.hidden) return;
+    const b = fanFor;
     fanFor = null;
     fan.classList.remove("open");
+    if (walk.isOpen()) {
+      walk.close(b && bodies.indexOf(b) >= 0 ? stackSpot(b) : null, () => { if (!fan.classList.contains("open")) fan.hidden = true; });
+      return;
+    }
     setTimeout(() => {
       if (!fan.classList.contains("open")) { fan.hidden = true; fanGrid.textContent = ""; }
     }, 260);
@@ -804,6 +945,14 @@ export function createDesk(opts) {
   document.getElementById("fanBack").addEventListener("click", closeFan);
   document.getElementById("fanDim").addEventListener("click", closeFan);
   fanGrid.addEventListener("click", (e) => { if (e.target === fanGrid) closeFan(); });
+  document.addEventListener("keydown", (e) => {
+    if (fan.hidden || (opts.isReading && opts.isReading()) || document.querySelector(".batch-tag-mask:not([hidden])")) return;
+    if (e.key === "Escape") { closeFan(); return; }
+    if (!walk.isOpen()) return;
+    if (e.key === "ArrowLeft") walk.go(-1);
+    else if (e.key === "ArrowRight") walk.go(1);
+    else if (e.key === "Enter" && document.activeElement === document.body) opts.onOpen(walk.current(), null);
+  });
 
   /* ---------- 按鈕 ---------- */
 
@@ -824,6 +973,7 @@ export function createDesk(opts) {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (!bodies.length) return;
+      walk.resize();
       const oldW = W, oldBw = bw;
       if (mode === "mess") rememberMess();
       measure();
@@ -840,6 +990,7 @@ export function createDesk(opts) {
 
   function load(library) {
     lib = library;
+    tellsSide = Object.values(lib.books).some((x) => x.rtl != null);
     readPrep(library);
     measure();
     const local = loadLocal();
@@ -856,6 +1007,7 @@ export function createDesk(opts) {
   /** New numbers after reading; books that arrived since last time drop onto the part of the desk in view. */
   function refresh(library) {
     lib = library;
+    tellsSide = Object.values(lib.books).some((x) => x.rtl != null);
     readPrep(library);
     const have = new Map(bodies.map((b) => [b.id, b]));
     const fresh = [];
@@ -893,5 +1045,5 @@ export function createDesk(opts) {
     if (choosing) closeFan();
   }
 
-  return { setSort: setSort, sort: () => sort, setPrep: setPrep, prep: (id) => (prep[id] != null ? prep[id] : null), setPersonal: (on) => { if (bodies.length && (mode === "mess") !== !!on) setMode(on ? "mess" : "tidy"); }, load: load, refresh: refresh, lift: lift, closeFan: closeFan, choose: choose, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
+  return { setSort: setSort, sort: () => sort, setPrep: setPrep, prep: (id) => (prep[id] != null ? prep[id] : null), setPersonal: (on) => { if (bodies.length && (mode === "mess") !== !!on) setMode(on ? "mess" : "tidy"); }, load: load, refresh: refresh, lift: lift, liftNext: liftNext, putBack: putBack, walk: walk, closeFan: closeFan, choose: choose, state: () => ({ mode: mode, cam: cam, H: H, W: W, running: running, n: bodies.length }), bodies: () => bodies };
 }

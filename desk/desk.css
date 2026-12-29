@@ -252,21 +252,20 @@ html, body.desk-page {
 #fanTitle {
   position: absolute;
   left: 70px;
-  right: 20px;
+  right: 70px;
   top: calc(12px + env(safe-area-inset-top));
   height: 40px;
   margin: 0;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
   color: #fff;
   font: 600 17px/1.2 -apple-system, "PingFang TC", sans-serif;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-}
-#fan .desk-back {
-  z-index: 2;
 }
 #fanGrid {
   position: absolute;
@@ -312,15 +311,263 @@ html, body.desk-page {
   border-radius: 3px 5px 5px 3px;
 }
 
-.lift {
+/* ---- 立體的書（js/book3d.js）：每一面都照 --w／--h／--t 排 ---- */
+.b3-room {
   position: fixed;
+  inset: 0;
   z-index: 90;
-  border-radius: 4px;
-  object-fit: cover;
-  box-shadow: 0 30px 60px rgba(0, 0, 0, 0.5);
-  transition: transform 0.38s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.3s 0.3s;
+  overflow: hidden;
+  perspective: 1400px;
   pointer-events: none;
 }
+.b3-veil { position: absolute; inset: 0; }
+.b3 {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--w);
+  height: var(--h);
+  margin: calc(var(--h) / -2) 0 0 calc(var(--w) / -2);
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+.b3 > div { position: absolute; }
+.b3-back {
+  inset: 0;
+  border-radius: 3px;
+  background: #2b2620;         /* 深色：從書背接縫露出來的是一道影子，不是白線 */
+  transform: translateZ(calc(var(--t) / -2));
+  box-shadow: 0 0 34px 10px rgba(0, 0, 0, 0.42);
+  transition: box-shadow 0.3s 0.3s;
+}
+.is-open > .b3-back { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); }
+/* 側面都比厚度窄 1px、往外站 0.4px：面與面不能互相切到，不然瀏覽器拼 3D 時會漏畫半張封面 */
+.b3-spine,
+.b3-edge {
+  top: 0;
+  width: calc(var(--t) - 1px);
+  height: 100%;
+  overflow: hidden;
+}
+/* 左翻的書：書背在左、書口在右；日漫（rtl）相反 */
+.b3-spine { left: calc(var(--t) / -2 + 0.1px); transform: rotateY(-90deg); }
+.b3-edge { right: calc(var(--t) / -2 + 0.1px); transform: rotateY(90deg); }
+.b3.rtl .b3-spine { left: auto; right: calc(var(--t) / -2 + 0.1px); transform: rotateY(90deg); }
+.b3.rtl .b3-edge { right: auto; left: calc(var(--t) / -2 + 0.1px); transform: rotateY(-90deg); }
+.b3-edge { background: repeating-linear-gradient(90deg, #f6f2e8 0 1px, #d9d3c5 1px 2px); }
+.b3-foot {
+  left: 0;
+  right: 0;
+  bottom: calc(var(--t) / -2 + 0.1px);
+  height: calc(var(--t) - 1px);
+  background: repeating-linear-gradient(0deg, #efeadf 0 1px, #cfc8b8 1px 2px);
+  transform: rotateX(-90deg);
+}
+/* 書背的顏色取自封面靠書背的那一條 */
+.b3-bind {
+  position: absolute;
+  inset: 0;
+  background-color: #3a332b;
+  background-size: 3000% 100%;
+  background-position: 0 50%;
+}
+.b3.rtl .b3-bind { background-position: 100% 50%; }
+.b3-spine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.16) 45%, rgba(0, 0, 0, 0.36));
+}
+.b3-spine b,
+.b3-spine span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  color: #fff;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  font: 700 calc(var(--t) * 0.5) / 1 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+}
+.b3-spine b { top: 5%; }
+.b3-spine span {
+  top: 16%;
+  height: 70%;
+  display: flex;
+  align-items: center;
+  writing-mode: vertical-rl;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.b3-page,
+.b3-cover,
+.b3-leaf { inset: 0; }
+.b3-page {
+  overflow: hidden;
+  background: #fff;
+  transform: translateZ(calc(var(--t) / 2 - 2px));
+  visibility: hidden;
+}
+.is-open > .b3-page { visibility: visible; }
+.b3-cover,
+.b3-leaf {
+  transform-style: preserve-3d;
+  transform-origin: 0 50%;
+}
+.b3.rtl .b3-cover,
+.b3.rtl .b3-leaf { transform-origin: 100% 50%; }
+.b3-cover { transform: translateZ(calc(var(--t) / 2)); }
+.b3-front,
+.b3-inner,
+.b3-paper {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+.b3-inner,
+.b3-verso { transform: rotateY(180deg); }
+.b3-front { border-radius: 2px 5px 5px 2px; background: #4a4238; }
+.b3.rtl .b3-front { border-radius: 5px 2px 2px 5px; }
+.b3-front::after {           /* 封面靠書背的壓痕和一點反光 */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.26), rgba(255, 255, 255, 0.2) 2.5%, rgba(0, 0, 0, 0.14) 5%, transparent 8%),
+    linear-gradient(115deg, rgba(255, 255, 255, 0.16), transparent 42%);
+}
+.b3.rtl .b3-front::after { transform: scaleX(-1); }
+.b3-front img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+}
+.b3-front p {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 12%;
+  text-align: center;
+  color: #fff;
+  font: 700 17px/1.4 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+}
+.has-img .b3-front p { display: none; }
+.b3-inner { background: linear-gradient(90deg, #e3dccb, #efe9da 30%, #ece5d5); }
+.b3-paper { background: linear-gradient(90deg, #ddd7c8, #f3efe4 18%, #ebe6d8); }
+[data-theme="sepia"] .b3-paper,
+[data-theme="sepia"] .b3-page { background: #f1e6cc; }
+[data-theme="black"] .b3-paper { filter: brightness(0.86); }
+
+/* ---- 選集：一本一本看（js/carousel.js） ---- */
+.wk {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: rgba(14, 10, 8, calc(var(--out, 0) * 0.86));
+}
+.wk[hidden] { display: none; }
+#fan.one #fanDim { -webkit-backdrop-filter: none; backdrop-filter: none; background: none; }
+#fan.one #fanGrid { display: none; }
+#fan #fanTitle,
+#fan .desk-back,
+#fan .desk-view { z-index: 2; opacity: 0; transition: opacity 0.22s; }
+#fan.open #fanTitle,
+#fan.open .desk-back,
+#fan.open .desk-view { opacity: 1; }
+#fan.open .desk-back { transition-delay: 0s; }
+/* 背景用這本封面的顏色：先糊一張很小的，再放大，手機才不會吃力 */
+.wk-amb {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 60px;
+  height: 85px;
+  margin: -42px 0 0 -30px;
+  transform: scale(22);
+  opacity: 0;
+  filter: blur(9px) saturate(1.5) brightness(0.62);
+  transition: opacity 0.5s;
+  will-change: transform, opacity;
+}
+.wk-amb.is-on { opacity: calc(var(--out, 0) * 0.86); }
+.wk-amb canvas { width: 100%; height: 100%; display: block; }
+.wk-room {
+  position: absolute;
+  inset: 0;
+  perspective: 1400px;
+  touch-action: none;
+}
+.wk-book { cursor: pointer; }
+.wk-book .bk-new { top: 8px; right: 8px; z-index: auto; }
+/* 不設 z-index、不用 transform：在立體封面上自成一層的東西，Safari 會切掉一角 */
+.wk-book .fan-flag { top: auto; bottom: 12px; left: 0; right: 0; width: max-content; margin: 0 auto; transform: none; z-index: auto; font-size: 13px; padding: 4px 12px; }
+.wk-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  pointer-events: none;
+}
+.wk-text { display: flex; flex-direction: column; align-items: center; gap: 5px; color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4); }
+.wk-text b { font: 700 27px/1.1 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; font-variant-numeric: tabular-nums; }
+.wk-text span { min-height: 16px; font: 500 13px/1.2 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; opacity: 0.78; }
+.wk-dock {
+  width: min(330px, calc(100vw - 40px));
+  opacity: var(--out, 0);
+  transform: translateY(calc((1 - var(--out, 0)) * 60px));
+  pointer-events: auto;
+}
+@media (max-height: 480px) {
+  .wk-foot { bottom: calc(8px + env(safe-area-inset-bottom)); gap: 6px; }
+  .wk-text { flex-direction: row; align-items: baseline; gap: 8px; }
+  .wk-text b { font-size: 18px; }
+}
+.desk-view {
+  position: fixed;
+  right: calc(14px + env(safe-area-inset-right));
+  top: calc(12px + env(safe-area-inset-top));
+  box-shadow: 0 3px 10px rgba(30, 14, 0, 0.3);
+}
+#fanTitle small { display: block; margin-top: 3px; font-size: 12px; font-weight: 500; opacity: 0.75; }
+
+/* ---- 小圖列（js/strip.js） ---- */
+.strip {
+  position: relative;
+  height: calc(var(--sh) * 1.16 + 14px);
+  overflow: hidden;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  touch-action: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent);
+}
+.strip[hidden] { display: none; }
+.strip span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--sw);
+  height: var(--sh);
+  margin: calc(var(--sh) / -2) 0 0 calc(var(--sw) / -2);
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.3);
+}
+.strip span img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; -webkit-user-drag: none; }
+.strip span.is-on { box-shadow: 0 0 0 2px #fff, 0 3px 9px rgba(0, 0, 0, 0.4); }
 
 /* ---- 桌面材質 ---- */
 body[data-skin="walnut"] #desk {

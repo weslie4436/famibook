@@ -1,5 +1,8 @@
 /* 閱讀器：頁面跟著手指走；直放單頁、橫放雙頁；雙指放大。 */
-import * as api from "./api.js?v=10";
+import * as api from "./api.js?v=11";
+import { createFlip, slice } from "./flip.js?v=1";
+import { createStrip } from "./strip.js?v=1";
+import { calm } from "./book3d.js?v=1";
 
 const PREFS = api.NS + ".reader.v2";
 const THEMES = [
@@ -8,7 +11,9 @@ const THEMES = [
   { id: "gray", name: "灰", color: "#3a3a3c" },
   { id: "black", name: "黑", color: "#000000" },
 ];
-const TURN_MS = 230;
+const TURN_MS = 230;      // one slide
+const FLIP_MS = 330;      // one flipped page
+const GAP = 18;           // bare strip between two pages while sliding
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 export function buildLeaves(pages, rtl, autoGutter) {
@@ -102,10 +107,11 @@ export function createReader(opts) {
   let screens = [];
   let si = 0;
   let double = false;
-  let busy = false;
+  let turning = null;     // the turn under way: { side, set(p), end(), finish() }
+  let unfolding = null;   // the cover is swinging open: { finish() }
   let open = false;
   let finished = false;
-  let dropLift = null;
+  let lifted = null;      // the book in hand while its first page is on the way: { open(shot, done), drop() }
   let saveTimer = 0;
   let chromeTimer = 0;
   let waitTimer = 0;
@@ -113,14 +119,14 @@ export function createReader(opts) {
   let prefs = loadPrefs();
   const zoom = { s: 1, x: 0, y: 0 };
   const pts = new Map();
-  const drag = { on: false, mode: "", sx: 0, sy: 0, st: 0, x: 0, y: 0, vx: 0, t: 0, dx: 0, pinch0: 0, zs0: 1, zx0: 0, zy0: 0, mx: 0, my: 0, moved: false };
+  const drag = { on: false, mode: "", sx: 0, sy: 0, st: 0, x: 0, y: 0, vx: 0, t: 0, dx: 0, pinch0: 0, zs0: 1, zx0: 0, zy0: 0, mx: 0, my: 0, moved: false, page: null };
   let lastTap = { t: 0, x: 0, y: 0 };
   let tapTimer = 0;
 
   /* ---------- 偏好 ---------- */
 
   function loadPrefs() {
-    const base = { theme: "white", double: true, gutter: true };
+    const base = { theme: "white", double: true, gutter: true, turn: "flip" };
     try { return Object.assign(base, JSON.parse(localStorage.getItem(PREFS) || "{}") || {}); } catch (e) { return base; }
   }
 
@@ -154,6 +160,24 @@ export function createReader(opts) {
       pageTint = null;
     }
   }
+
+  /* 翻頁的樣子：翻書／滑動 */
+  const turnLabel = document.createElement("p");
+  turnLabel.className = "sheet-label";
+  turnLabel.textContent = "翻頁";
+  const turnRow = document.createElement("div");
+  turnRow.className = "sort-row";
+  [["flip", "翻書"], ["slide", "滑動"]].forEach(([id, name]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.id = id;
+    b.textContent = name;
+    b.addEventListener("click", () => { prefs.turn = id; paintTurn(); savePrefs(); });
+    turnRow.appendChild(b);
+  });
+  themesBox.parentNode.insertBefore(turnRow, themesBox.nextSibling);
+  themesBox.parentNode.insertBefore(turnLabel, turnRow);
+  function paintTurn() { turnRow.querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.id === prefs.turn)); }
 
   function applyTheme() {
     root.dataset.theme = prefs.theme;
@@ -199,6 +223,8 @@ export function createReader(opts) {
     si = screenOfLeaf(clamp(keepLeaf, 0, leaves.length - 1));
     slider.max = String(leaves.length);
     slider.dir = book.rtl ? "rtl" : "ltr";
+    strip.reset(leaves.length, book.rtl);
+    strip.place(curLeaf());
   }
 
   const pageSrc = (n) => api.pageUrl(book.id, n, book.pages[n][4]);
@@ -214,7 +240,10 @@ export function createReader(opts) {
     img.alt = "";
     img.draggable = false;
     img.decoding = "async";
-    if (api.DEMO) return [img];
+    if (api.DEMO) {
+      api.demoPage(book.id, pageIndex).then((u) => { img.src = u; });
+      return [img];
+    }
     const src = pageSrc(pageIndex);
     const had = api.pages.peek(src);
     if (had && had.state === "done") {
@@ -289,11 +318,17 @@ export function createReader(opts) {
       sheet.appendChild(box);
     }
     if (parts.length === 2) sheet.classList.add("is-double");
+    // where the two pages meet, for turning one of them
+    if (parts.length === 2) sheet.dataset.seam = String(sheet.firstChild.style.width).replace("px", "");
+    else if (screen.whole) {
+      const left = leaves[screen.leaves[0]].crop === "left" ? leaves[screen.leaves[0]] : leaves[screen.leaves[1]];
+      sheet.dataset.seam = String(Math.round(left.w * scale));
+    }
     pane.appendChild(sheet);
   }
 
   function placePanes(dx, animate) {
-    const W = vw();
+    const W = vw() + GAP;
     const offs = [-W, 0, W];
     panes.forEach((pane, i) => {
       pane.style.transition = animate ? "transform " + TURN_MS + "ms cubic-bezier(0.22, 0.8, 0.3, 1)" : "none";
@@ -365,7 +400,7 @@ export function createReader(opts) {
     clearTimeout(waitTimer);
     const sharp = Array.from(panes[1].querySelectorAll("img:not(.rd-blur)"));
     const pending = sharp.filter((im) => !(im.complete && im.naturalWidth));
-    if (!pending.length || api.DEMO) {
+    if (!pending.length) {
       wait.hidden = true;
       firstPaintDone();
       return;
@@ -385,13 +420,40 @@ export function createReader(opts) {
 
   function firstPaintDone() {
     const wasOpening = root.classList.contains("opening");
+    if (wasOpening && lifted) root.classList.add("unfolding");   // first, or the toolbar flashes; the page stays hidden until the opened book lies exactly over it
     root.classList.remove("opening");
     if (wasOpening) {
       stage.querySelectorAll("img.rd-blur:not([src])").forEach((im) => { im.src = im.dataset.src; });
       fetchThumbs();
     }
     tintPage(true);
-    if (dropLift) { dropLift(); dropLift = null; }
+    syncStrip();
+    if (!lifted) return;
+    const held = lifted;
+    lifted = null;
+    const shot = wasOpening ? shoot() : null;
+    if (!shot) { root.classList.remove("unfolding"); held.drop(); return; }
+    let over = false;                  // with motion turned down it is over before open() returns
+    const act = held.open(shot, () => { over = true; unfolding = null; root.classList.remove("unfolding"); });
+    if (!over) unfolding = act;
+  }
+
+  /** What is on screen, cut up for the book in hand: the page under its cover, and the facing page if there are two. */
+  function shoot() {
+    const sheet = panes[1].querySelector(".rd-sheet");
+    if (!sheet || !sheet.offsetWidth || zoom.s > 1) return null;
+    const w = sheet.offsetWidth, seam = Number(sheet.dataset.seam || 0);
+    const rtl = !!book.rtl;
+    // a manga lies closed on the left half of its spread, spine in the middle
+    const x0 = seam && !rtl ? seam : 0, x1 = seam && rtl ? seam : w;
+    return {
+      rtl: rtl, theme: prefs.theme, pages: book.pages.length,
+      color: (THEMES.find((t) => t.id === prefs.theme) || THEMES[0]).color,
+      frac: curLeaf() / Math.max(1, leaves.length),
+      rect: { x: sheet.offsetLeft + x0, y: sheet.offsetTop, w: x1 - x0, h: sheet.offsetHeight },
+      page: slice(sheet, x0, x1),
+      facing: seam ? slice(sheet, rtl ? seam : 0, rtl ? w : seam) : null,
+    };
   }
 
   function afterTurn() {
@@ -400,6 +462,7 @@ export function createReader(opts) {
     const last = screens[si] ? screens[si].leaves[screens[si].leaves.length - 1] : leaf;
     count.textContent = (last > leaf ? (leaf + 1) + "-" + (last + 1) : String(leaf + 1)) + " / " + leaves.length;
     paintMark();
+    strip.glide(leaf);
     panes[1].querySelectorAll("img").forEach((im) => { im.fetchPriority = "high"; });
     watchLoading();
     scheduleSave();
@@ -442,17 +505,60 @@ export function createReader(opts) {
     afterTurn();
   }
 
-  function turnTo(side) {
-    if (busy || !book) return;
+  /** Something is still moving: take it to its end now, so a quick second tap is never lost. */
+  function settleNow() {
+    if (unfolding) unfolding.finish();
+    if (turning) turning.finish();
+  }
+
+  /** Get hold of the page on that side: it follows set(p), from 0 (not turned) to 1 (turned). */
+  function grab(side) {
+    const target = side === "left" ? panes[0] : panes[2];
+    const W = vw() + GAP;
+    const flip = prefs.turn === "flip" && !calm() ? createFlip(stage, panes[1], target, side, book.rtl) : null;
+    if (flip) return { side: side, ms: FLIP_MS, travel: flip.travel, set: flip.set, end: flip.end, p: 0 };
+    return { side: side, ms: TURN_MS, travel: W, set: (p) => placePanes((side === "left" ? W : -W) * p, false), end() {}, p: 0 };
+  }
+
+  /** Carry a grabbed page the rest of the way (to = 1) or let it fall back (to = 0). */
+  function carry(t, to) {
+    const from = t.p, t0 = performance.now();
+    const ms = Math.max(120, t.ms * Math.abs(to - from));
+    const held = from > 0.02;   // already moving under a finger: only slow down; from rest: a short run-up too
+    let over = false, raf = 0;
+    const done = () => {
+      if (over) return;
+      over = true;
+      cancelAnimationFrame(raf);
+      t.set(to);
+      turning = null;
+      if (to === 1) rotate(t.side);
+      else placePanes(0, false);
+      t.end();
+    };
+    const tick = (now) => {
+      if (over) return;
+      const k = Math.min(1, (now - t0) / ms);
+      if (k >= 1) { done(); return; }
+      const e = held || to === 0 ? 1 - Math.pow(1 - k, 2.4) : k < 0.35 ? 1.86 * k * k : 1 - Math.pow((1 - k) / 0.65, 2) * 0.772;
+      t.p = from + (to - from) * e;
+      t.set(t.p);
+      raf = requestAnimationFrame(tick);
+    };
+    turning = t;
+    t.finish = done;
+    t.set(from);
+    raf = requestAnimationFrame(tick);
+  }
+
+  function turnTo(side, grabbed) {
+    if (!book) return;
+    if (!grabbed) settleNow();
     const target = side === "left" ? leftIndex() : rightIndex();
     if (target < 0) { settle(); return; }
     if (target >= screens.length) { settle(); reachEnd(); return; }
-    busy = true;
-    placePanes(side === "left" ? vw() : -vw(), true);
-    setTimeout(() => {
-      busy = false;
-      rotate(side);
-    }, TURN_MS + 20);
+    if (zoom.s > 1) resetZoom();
+    carry(grabbed || grab(side), 1);
     hideChromeSoon(0);
   }
 
@@ -464,7 +570,9 @@ export function createReader(opts) {
   const prev = () => turnTo(book.rtl ? "right" : "left");
 
   function goLeaf(leaf) {
-    if (busy || !book) return;
+    if (!book) return;
+    settleNow();
+    letGo();
     si = screenOfLeaf(clamp(leaf, 0, leaves.length - 1));
     renderAll();
   }
@@ -479,7 +587,7 @@ export function createReader(opts) {
 
   function showEnd() {
     const cover = document.getElementById("rdEndCover");
-    cover.src = api.DEMO ? "" : api.coverUrl(book.id, 0, 320);
+    cover.src = api.DEMO ? api.demoCover(book.id) : api.coverUrl(book.id, 0, 320);
     document.getElementById("rdEndNext").hidden = !book.next;
     endMask.hidden = false;
   }
@@ -540,8 +648,9 @@ export function createReader(opts) {
     if (!book || (e.pointerType === "mouse" && e.button !== 0)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+    if (pts.size === 1) settleNow();
     if (pts.size === 2) {
-      if (drag.mode === "turn") settle();
+      if (drag.mode === "turn") { letGo(); settle(); }
       drag.mode = "pinch";
       drag.moved = true;
       drag.pinch0 = pinchDist() || 1;
@@ -584,13 +693,30 @@ export function createReader(opts) {
       zoom.x = drag.zx0 + mx;
       zoom.y = drag.zy0 + my;
       applyZoom();
-    } else if (drag.mode === "turn" && !busy) {
-      const target = mx > 0 ? leftIndex() : rightIndex();
-      const blocked = target < 0 || target >= screens.length;
-      drag.dx = blocked ? mx * 0.28 : mx;
-      placePanes(drag.dx, false);
+    } else if (drag.mode === "turn") {
+      const side = mx > 0 ? "left" : "right";
+      const target = side === "left" ? leftIndex() : rightIndex();
+      if (target < 0 || target >= screens.length) {
+        letGo();
+        placePanes(mx * 0.28, false);
+        return;
+      }
+      if (!drag.page || drag.page.side !== side) {   // the finger went back past where it started
+        letGo();
+        placePanes(0, false);
+        drag.page = grab(side);
+      }
+      drag.page.p = clamp(Math.abs(mx) / drag.page.travel, 0, 0.98);
+      drag.page.set(drag.page.p);
     }
   });
+
+  /** Let go of a page a finger was turning, without turning it. */
+  function letGo() {
+    if (!drag.page) return;
+    drag.page.end();
+    drag.page = null;
+  }
 
   function pointerEnd(e, cancelled) {
     if (!pts.has(e.pointerId)) return;
@@ -604,13 +730,15 @@ export function createReader(opts) {
     const mode = drag.mode;
     drag.mode = "";
     if (mode === "turn") {
-      if (busy) return;
+      const page = drag.page;
+      drag.page = null;
       const W = vw();
       const stale = performance.now() - drag.t > 100;
       const vx = stale ? 0 : drag.vx;
       const mx = drag.x - drag.sx;
       const flick = Math.abs(vx) > 520 && Math.sign(vx) === Math.sign(mx) && Math.abs(mx) > 16;
-      if (!cancelled && (Math.abs(mx) > W * 0.2 || flick)) turnTo(mx > 0 ? "left" : "right");
+      if (!cancelled && (Math.abs(mx) > W * 0.2 || flick)) turnTo(mx > 0 ? "left" : "right", page);
+      else if (page) carry(page, 0);
       else settle();
       return;
     }
@@ -644,7 +772,7 @@ export function createReader(opts) {
 
   stage.addEventListener("wheel", (e) => {
     e.preventDefault();
-    if (busy) return;
+    if (turning || unfolding) return;
     if (e.ctrlKey) { zoomAt(e.clientX, e.clientY, clamp(zoom.s * (e.deltaY < 0 ? 1.15 : 0.87), 1, 4)); return; }
     if (Math.abs(e.deltaY) < 12) return;
     if (e.deltaY > 0) next(); else prev();
@@ -667,12 +795,13 @@ export function createReader(opts) {
   function toggleChrome() {
     const on = !root.classList.contains("chrome");
     root.classList.toggle("chrome", on);
+    syncStrip();
     clearTimeout(chromeTimer);
   }
 
   function hideChromeSoon(ms) {
     clearTimeout(chromeTimer);
-    chromeTimer = setTimeout(() => root.classList.remove("chrome"), ms);
+    chromeTimer = setTimeout(() => { if (strip.held()) return; root.classList.remove("chrome"); syncStrip(); }, ms);
   }
 
   function peekAt(leafIndex) {
@@ -685,7 +814,10 @@ export function createReader(opts) {
     peekImg.style.width = Math.round(book.pages[l.page][0] * k) + "px";
     peekImg.style.height = boxH + "px";
     peekImg.style.left = -Math.round(l.x0 * k) + "px";
-    if (!api.DEMO) peekImg.src = api.thumbUrl(book.id, l.page, book.pages[l.page][4]);
+    const page = l.page;
+    if (api.DEMO) api.demoPage(book.id, page, true).then((u) => { if (peekImg.dataset.page === String(page)) peekImg.src = u; });
+    else peekImg.src = thumbSrc(page);
+    peekImg.dataset.page = String(page);
     peekNum.textContent = String(leafIndex + 1);
     const span = Math.max(1, leaves.length - 1);
     const frac = leafIndex / span;
@@ -693,8 +825,51 @@ export function createReader(opts) {
     peek.hidden = false;
   }
 
-  slider.addEventListener("input", () => { clearTimeout(chromeTimer); peekAt(Number(slider.value) - 1); });
+  slider.addEventListener("input", () => { clearTimeout(chromeTimer); peekAt(Number(slider.value) - 1); strip.place(Number(slider.value) - 1); });
   slider.addEventListener("change", () => { peek.hidden = true; goLeaf(Number(slider.value) - 1); });
+
+  /* ---------- 頁面縮圖列 ---------- */
+
+  const STRIP_W = 34, STRIP_H = 50;
+  const stripBox = document.createElement("div");   // built here: a shell cached on a phone gets it too
+  stripBox.id = "rdStrip";
+  const bottomBar = document.getElementById("rdBottom");
+  bottomBar.insertBefore(stripBox, bottomBar.firstChild);
+  const strip = createStrip(stripBox, {
+    w: STRIP_W, h: STRIP_H, gap: 3,
+    paint(el, i) {
+      const l = leaves[i];
+      if (!l) return;
+      const k = STRIP_H / l.h;
+      const im = document.createElement("img");
+      im.alt = "";
+      im.draggable = false;
+      im.fetchPriority = "low";
+      im.style.width = Math.round(book.pages[l.page][0] * k) + "px";
+      im.style.left = Math.round((STRIP_W - l.w * k) / 2 - l.x0 * k) + "px";
+      el.appendChild(im);
+      const id = book.id;
+      // pages rushing past under a finger are never asked for
+      setTimeout(() => {
+        if (!el.isConnected || !book || book.id !== id) return;
+        if (api.DEMO) api.demoPage(id, l.page, true).then((u) => { im.src = u; });
+        else im.src = thumbSrc(l.page);
+      }, strip.held() ? 160 : 0);
+    },
+    drop(el) { const im = el.firstChild; if (im && !im.complete) im.src = ""; },
+    move(p) {
+      clearTimeout(chromeTimer);
+      const leaf = clamp(Math.round(p), 0, leaves.length - 1);
+      slider.value = String(leaf + 1);
+      count.textContent = (leaf + 1) + " / " + leaves.length;
+    },
+    pick(i) { goLeaf(i); },
+  });
+
+  /** The little pages are only fetched while they can be seen, and never before the page being read. */
+  function syncStrip() {
+    strip.show(!!book && root.classList.contains("chrome") && !root.classList.contains("opening"));
+  }
 
   function paintMark() {
     const on = !!book && (book.bookmarks || []).indexOf(curLeaf()) >= 0;
@@ -731,6 +906,7 @@ export function createReader(opts) {
     doubleSw.checked = !!prefs.double;
     gutterSw.checked = !!prefs.gutter;
     applyTheme();
+    paintTurn();
     paintMarks();
     setMask.hidden = false;
   });
@@ -763,28 +939,27 @@ export function createReader(opts) {
   document.getElementById("rdEndNext").addEventListener("click", () => {
     const nextId = book.next;
     endMask.hidden = true;
-    if (nextId) load(nextId);
+    if (!nextId) return;
+    lifted = (opts.liftNext && opts.liftNext(nextId)) || null;
+    load(nextId);
   });
   document.getElementById("rdEndHome").addEventListener("click", () => { endMask.hidden = true; close(); });
 
   /* ---------- 開與關 ---------- */
 
-  function demoBook(id) {
-    const pages = [[800, 1200, "single", null, 0]];
-    for (let i = 0; i < 12; i++) pages.push([1700, 1200, "spread", 850, 0]);
-    return { id: id, title: "試玩書", series: "", volume: null, rtl: true, pages: pages, leaves: 25, next: null, prev: null, progress: null, bookmarks: [] };
-  }
-
   async function load(id) {
     const seq = ++loadSeq;
     flushSave();
+    settleNow();
+    letGo();
     book = null;
+    strip.show(false);
     panes.forEach(clearPane);
     wait.hidden = false;
     root.classList.add("opening");
     let manifest;
     try {
-      manifest = api.DEMO ? demoBook(id) : await api.book(id);
+      manifest = api.DEMO ? api.demoBook(id) : await api.book(id);
     } catch (err) {
       if (seq !== loadSeq) return;
       opts.toast("這本書現在打不開");
@@ -806,35 +981,39 @@ export function createReader(opts) {
     root.classList.add("chrome");
     hideChromeSoon(1800);
     if (finished) showEnd();
-    if (api.DEMO) firstPaintDone();
   }
 
-  function show(id, drop) {
-    dropLift = drop || null;
+  function show(id, held) {
+    lifted = held || null;
     open = true;
     root.hidden = false;
     try { history.pushState({ famiReader: id }, ""); } catch (e) {}
     load(id);
-    setTimeout(() => { if (dropLift) { dropLift(); dropLift = null; } }, 95000);
+    setTimeout(() => { if (lifted && lifted === held) { lifted.drop(); lifted = null; } }, 95000);
   }
 
   function doClose() {
     if (!open) return;
     open = false;
+    settleNow();
+    letGo();
     flushSave();
     loadSeq += 1;
     const id = book ? book.id : "";
+    const shot = book && !root.classList.contains("opening") ? shoot() : null;
     book = null;
     api.pages.want([]);
     thumbsAhead = [];
     root.hidden = true;
-    root.classList.remove("chrome", "zoomed", "opening");
+    root.classList.remove("chrome", "zoomed", "opening", "unfolding");
+    strip.show(false);
     tintPage(false);
     setMask.hidden = true;
     endMask.hidden = true;
     peek.hidden = true;
     panes.forEach(clearPane);
-    if (dropLift) { dropLift(); dropLift = null; }
+    if (lifted) { lifted.drop(); lifted = null; }
+    if (opts.putBack) opts.putBack(id, shot);
     api.forgetBook(id);
     opts.onClose(id);
   }
@@ -847,5 +1026,5 @@ export function createReader(opts) {
   window.addEventListener("popstate", () => { if (open) doClose(); });
   document.getElementById("rdBack").addEventListener("click", close);
 
-  return { show: show, close: close, adoptServerPrefs: adoptServerPrefs, isOpen: () => open, state: () => ({ si: si, leaf: book ? curLeaf() : -1, screens: screens.length, leaves: leaves.length, double: double, busy: busy, zoom: zoom.s, finished: finished }) };
+  return { show: show, close: close, adoptServerPrefs: adoptServerPrefs, isOpen: () => open, state: () => ({ si: si, leaf: book ? curLeaf() : -1, screens: screens.length, leaves: leaves.length, double: double, busy: !!(turning || unfolding), zoom: zoom.s, finished: finished }) };
 }
