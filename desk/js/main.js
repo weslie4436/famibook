@@ -1,6 +1,6 @@
-import * as api from "./api.js?v=10";
-import { createDesk, SORTS } from "./desk.js?v=14";
-import { createReader, firstPageUrls } from "./reader.js?v=10";
+import * as api from "./api.js?v=11";
+import { createDesk, SORTS } from "./desk.js?v=15";
+import { createReader, firstPageUrls } from "./reader.js?v=11";
 
 const G = api.gate;
 const SKIN = api.NS + ".desk.skin";
@@ -46,12 +46,15 @@ const desk = createDesk({
   onOpen(bookId, fromEl) {
     const pct = desk.prep(bookId);
     if (pct != null) { toast("這本還在準備中（" + pct + "%），好了封面的進度條會消失"); return; }
-    const drop = desk.lift(fromEl);
-    reader.show(bookId, drop);
+    if (reader.isOpen()) return;
+    reader.show(bookId, desk.lift(bookId, fromEl));
   },
+  isReading: () => reader.isOpen(),
 });
 reader = createReader({
   toast: toast,
+  liftNext: (bookId) => desk.liftNext(bookId),
+  putBack: (bookId, shot) => desk.putBack(bookId, shot),
   async onClose() {
     if (api.DEMO) return;
     try {
@@ -631,6 +634,7 @@ async function boot() {
     waitText.textContent = "請用你的鑰匙網址打開";
     return;
   }
+  if (api.DEMO) await api.loadDemo();
   let lib = null;
   while (!lib) {
     try {

@@ -6,7 +6,7 @@ export const NS = window.DESK_NS || "famibook";
 export const gate = G;
 const qs = new URLSearchParams(location.search);
 
-export const DEMO = parseInt(qs.get("demo") || "0", 10) || 0;
+export const DEMO = parseInt(qs.get("demo") || window.DESK_DEMO || "0", 10) || 0;
 export const key = G.currentKey();
 
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
@@ -69,31 +69,13 @@ export function reloadConfig() {
   });
 }
 
-export function demoLibrary(n) {
-  const names = ["灌籃高手", "死亡筆記本", "一拳超人", "烙印勇士", "原子習慣", "納瓦爾寶典", "底層邏輯", "膽大黨", "七龍珠", "盲點", "稻中桌球社", "黃金樹之路"];
-  const lib = { me: { id: "demo", name: "試玩", gm: false, face_rev: 0, prefs: {} }, top: [], series: {}, books: {}, favorites: [], desk: null, desk_at: 0 };
-  for (let i = 0; i < n; i++) {
-    const title = names[i % names.length] + (i >= names.length ? " " + (Math.floor(i / names.length) + 1) : "");
-    const id = "demo-" + i;
-    lib.top.push(id);
-    if (i % 3 !== 2) {
-      const vols = [];
-      const count = 3 + (i % 28);
-      for (let v = 1; v <= count; v++) {
-        const bid = id + "/" + v;
-        lib.books[bid] = { t: title + " (" + v + ")", n: 180, v: v, rtl: 1, cr: 0 };
-        if (v < 3) lib.books[bid].p = [179, 1, 0];
-        if (v === 3) lib.books[bid].p = [60, 0, 0];
-        vols.push(bid);
-      }
-      lib.series[id] = { t: title, vols: vols };
-    } else {
-      lib.books[id] = { t: title, n: 200, cr: 0 };
-      if (i % 5 === 0) lib.books[id].p = [40, 0, 0];
-    }
-  }
-  return lib;
-}
+/* 試玩（?demo=12）：不連家裡也能逛，封面和內頁都是當場畫的。 */
+let demo = null;
+export async function loadDemo() { demo = await import("./demo.js?v=1"); }
+export const demoLibrary = (n) => demo.library(n);
+export const demoBook = (id) => demo.book(id);
+export const demoCover = (id) => demo.cover(id);
+export const demoPage = (id, n, small) => demo.page(id, n, small);   // a promise of an address
 
 /** A busy home line sometimes drops or stalls a picture; ask again a few times before giving up. */
 export function loadImage(img, src) {
